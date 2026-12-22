@@ -58,6 +58,12 @@ export type Product = Prisma.ProductGetPayload<{
   };
 }>;
 
+export type ProductWithSalesCount = Prisma.ProductGetPayload<{
+  include: {
+    _count: { select: { sale_items: true } };
+  };
+}>;
+
 export type RecentTransactionsWithCustomerName = Prisma.SaleGetPayload<{
   include: {
     customer: {

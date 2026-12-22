@@ -1,148 +1,156 @@
-import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
-import dayjs from "dayjs";
-import Topbar from "../../components/Topbar";
-import ButtomAcionBar from "../terminal/_components/ButtomAcionBar";
-import InventoryClient from "./_components/InventoryClient";
-import { ItemsCategory, Product } from "@/utils/types";
+import ButtonAddProduct from "@/components/buttonAddProduct";
+import PageBody from "@/components/PageBody";
+import Topbar from "@/components/Topbar";
+import { Stat, StatStrip } from "@/components/ui/card";
+import { is_admin } from "@/lib/auth-guard";
+import { shop_now } from "@/lib/dates";
+import { prisma } from "@/lib/db";
+import { format_count, format_money } from "@/lib/format";
 import { is_low_stock_qty, LOW_STOCK_THRESHOLD } from "@/lib/sale-rules";
-
-const PAGE_SIZE = 15;
-export type Filter =
-  | "newest"
-  | "oldest"
-  | "lowest price"
-  | "highest price"
-  | "out of stock"
-  | "low stock";
+import InventoryClient from "./_components/InventoryClient";
+import { PAGE_SIZE, read_filters } from "./filters";
 
 export default async function InventoryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; filter?: Filter }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
-  const currentPage = Math.max(1, parseInt(params.page ?? "1", 10));
+  const asked = read_filters(await searchParams);
 
-  const filter = params.filter ?? "newest";
+  // The headline numbers cover every product, whatever the list is showing.
+  const [all_products, categories, admin] = await Promise.all([
+    prisma.product.findMany({
+      select: { price: true, stock_qty: true, created_at: true },
+    }),
+    prisma.itemsCategory.findMany({ orderBy: { name: "asc" } }),
+    is_admin(),
+  ]);
 
-  // Full table read for dashboard stats, which are computed across all
-  // products regardless of the current filter/page.
-  const data = await prisma.product.findMany({
-    orderBy: {
-      created_at: "desc",
-    },
-  });
-
-  const categories: ItemsCategory[] = await prisma.itemsCategory.findMany();
-
-  const products: Product[] = data;
-
-  const lowStockProducts = products.filter(
-    (product: Product) => is_low_stock_qty(product.stock_qty),
-  ).length;
-
-  const outOfStockProducts = products.filter(
-    (product: Product) => product.stock_qty === 0,
-  ).length;
-
-  const outOfStockSinceYesterday = products.filter(
-    (product: Product) =>
-      product.stock_qty === 0 &&
-      dayjs(product.updated_at).isAfter(dayjs().subtract(1, "day")),
-  ).length;
-
-  const productsAddedLastMonth = products.filter((product: Product) =>
-    dayjs(product.created_at).isAfter(dayjs().subtract(1, "month")),
-  ).length;
-
-  const inventoryValue = products.reduce(
-    (sum: number, product: Product) => sum + product.price * product.stock_qty,
-    0,
+  const month_ago = shop_now().subtract(1, "month").toDate();
+  const new_products = all_products.filter(
+    (product) => product.created_at >= month_ago,
   );
-
-  // inventory value from last month (products that existed before last month)
-  const lastMonthCutoff = dayjs().subtract(1, "month");
-  const inventoryValueFromLastMonth = products
-    .filter((product: Product) =>
-      dayjs(product.created_at).isBefore(lastMonthCutoff),
-    )
-    .reduce(
-      (sum: number, product: Product) =>
-        sum + product.price * product.stock_qty,
+  const stock_value = (products: typeof all_products) =>
+    products.reduce(
+      (sum, product) => sum + product.price * product.stock_qty,
       0,
     );
+  const new_value = stock_value(new_products);
+  const low_count = all_products.filter((product) =>
+    is_low_stock_qty(product.stock_qty),
+  ).length;
+  const out_count = all_products.filter(
+    (product) => product.stock_qty === 0,
+  ).length;
 
-  const inventoryValueChange =
-    inventoryValueFromLastMonth > 0
-      ? ((inventoryValue - inventoryValueFromLastMonth) /
-          inventoryValueFromLastMonth) *
-        100
-      : 0;
+  // A category that was renamed or deleted since the link was made.
+  const category = categories.some((row) => row.name === asked.category)
+    ? asked.category
+    : "";
 
-  const isInventoryValueDown = inventoryValueChange < 0;
+  const conditions: Prisma.ProductWhereInput[] = [];
+  const term = asked.q.trim();
+  if (term !== "") {
+    conditions.push({
+      OR: [
+        { name: { contains: term, mode: "insensitive" } },
+        { sku: { contains: term, mode: "insensitive" } },
+      ],
+    });
+  }
+  if (asked.stock === "out of stock") conditions.push({ stock_qty: 0 });
+  if (asked.stock === "low stock") {
+    conditions.push({ stock_qty: { lte: LOW_STOCK_THRESHOLD } });
+  }
+  if (category !== "") conditions.push({ category });
+  const where: Prisma.ProductWhereInput = { AND: conditions };
 
-  const stats = {
-    totalProducts: products.length,
-    productsAddedLastMonth,
-    lowStockProducts,
-    outOfStockProducts,
-    outOfStockSinceYesterday,
-    inventoryValue,
-    inventoryValueChange,
-    isInventoryValueDown,
-  };
-
-  const listWhere: Prisma.ProductWhereInput =
-    filter === "out of stock"
-      ? { stock_qty: 0 }
-      : filter === "low stock"
-        ? { stock_qty: { lte: LOW_STOCK_THRESHOLD } }
-        : {};
-
-  const listOrderBy: Prisma.ProductOrderByWithRelationInput =
-    filter === "lowest price"
+  const order_by: Prisma.ProductOrderByWithRelationInput =
+    asked.sort === "lowest price"
       ? { price: "asc" }
-      : filter === "highest price"
+      : asked.sort === "highest price"
         ? { price: "desc" }
-        : filter === "oldest"
+        : asked.sort === "oldest"
           ? { created_at: "asc" }
           : { created_at: "desc" };
 
-  const [paginatedProducts, total] = await Promise.all([
+  // The sale count decides whether a row can be deleted. The id settles
+  // ties, so no product shows on two pages.
+  const fetch_page = (page: number) =>
     prisma.product.findMany({
-      where: listWhere,
-      orderBy: listOrderBy,
-      skip: (currentPage - 1) * PAGE_SIZE,
+      where,
+      orderBy: [order_by, { id: "asc" }],
+      skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-    }),
-    prisma.product.count({ where: listWhere }),
+      include: { _count: { select: { sale_items: true } } },
+    });
+
+  const [first_fetch, total] = await Promise.all([
+    fetch_page(asked.page),
+    prisma.product.count({ where }),
   ]);
+
+  // Deleting the only product on the last page would otherwise leave an
+  // empty page that reads as if nothing matched.
+  const page = Math.min(asked.page, Math.max(1, Math.ceil(total / PAGE_SIZE)));
+  const products =
+    page === asked.page ? first_fetch : await fetch_page(page);
 
   return (
     <>
-      {/* Top Navigation Bar */}
-      <Topbar page="Inventory" />
+      <Topbar page="Inventory">
+        <ButtonAddProduct categories={categories} is_admin={admin} />
+      </Topbar>
 
-      {/* Scrollable Content */}
-      <main className="flex-1 overflow-y-auto bg-background-light dark:bg-[#1a110c]">
+      <PageBody>
+        <StatStrip>
+          <Stat
+            label="Products"
+            value={format_count(all_products.length)}
+            note={
+              new_products.length > 0
+                ? `${format_count(new_products.length)} added in the last month`
+                : "None added in the last month"
+            }
+          />
+          <Stat
+            label="Stock value at selling price"
+            value={
+              // Six-figure amounts would be cut off at full size on a phone.
+              <span className="max-sm:text-lg">
+                {format_money(stock_value(all_products))}
+              </span>
+            }
+            note={
+              new_value > 0
+                ? `${format_money(new_value)} added in the last month`
+                : "Nothing added in the last month"
+            }
+          />
+          <Stat
+            label="Low stock"
+            value={format_count(low_count)}
+            note={`${LOW_STOCK_THRESHOLD} or fewer left, sold out included`}
+            href="/inventory?filter=low+stock"
+          />
+          <Stat
+            label="Out of stock"
+            value={format_count(out_count)}
+            note={out_count > 0 ? "None left to sell" : "Nothing has run out"}
+            href="/inventory?filter=out+of+stock"
+          />
+        </StatStrip>
+
         <InventoryClient
-          products={paginatedProducts}
-          stats={stats}
+          products={products}
+          product_count={all_products.length}
           total={total}
-          currentPage={currentPage}
+          filters={{ ...asked, category, page }}
           categories={categories}
+          is_admin={admin}
         />
-      </main>
-
-      {/* Bottom Status Bar */}
-      <ButtomAcionBar
-        shortcuts={[
-          { label: "Search", key: "CTR+K" },
-          { label: "Cancel", key: "ESC" },
-        ]}
-        pathname={"/inventory"}
-      />
+      </PageBody>
     </>
   );
 }

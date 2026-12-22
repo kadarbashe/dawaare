@@ -1,43 +1,53 @@
-import { Product } from "@/utils/types";
-import { Pencil } from "lucide-react";
-import React, { useState } from "react";
-import EditProductModel from "./EditProductModel";
-import { updateProduct } from "../server";
-import { ItemsCategory } from "@prisma/client";
+"use client";
 
-export default function EditProductBtn({
+import { useState } from "react";
+import { Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { ItemsCategory, Product } from "@/utils/types";
+import ProductDialog from "./ProductDialog";
+
+export default function EditProduct({
   product,
   categories,
+  is_admin,
+  icon_only,
 }: {
   product: Product;
   categories: ItemsCategory[];
+  is_admin: boolean;
+  /** For table rows, where every row has one. */
+  icon_only?: boolean;
 }) {
-  const [openModal, setOpenModal] = useState(false);
-  const [editProduct, setEditProduct] = useState<Product | null>(
-    product || null,
-  );
+  const [is_open, setIsOpen] = useState(false);
+
   return (
     <>
-      <button
-        className="px-4 py-2 bg-primary text-white rounded-lg text-xs font-bold hover:scale-105 transition-all flex items-center gap-1 cursor-pointer"
-        onClick={() => {
-          setEditProduct(product);
-          setOpenModal(true);
-        }}
-      >
-        <Pencil size={14} />
-        Edit
-      </button>
-      {openModal && editProduct && (
-        <EditProductModel
-          isOpen={openModal}
-          onClose={() => setOpenModal(false)}
-          categories={categories}
-          action={updateProduct}
-          editProduct={editProduct}
-        />
+      {icon_only ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Edit ${product.name}`}
+          title="Edit"
+          onClick={() => setIsOpen(true)}
+        >
+          <Pencil aria-hidden />
+        </Button>
+      ) : (
+        <Button aria-label="Edit product" onClick={() => setIsOpen(true)}>
+          <Pencil aria-hidden />
+          <span>
+            Edit<span className="max-sm:hidden"> product</span>
+          </span>
+        </Button>
       )}
+
+      <ProductDialog
+        isOpen={is_open}
+        onClose={() => setIsOpen(false)}
+        categories={categories}
+        is_admin={is_admin}
+        product={product}
+      />
     </>
   );
 }
-

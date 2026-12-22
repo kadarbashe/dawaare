@@ -1,214 +1,220 @@
 "use client";
 
+import {
+  useEffect,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
+import { useRouter } from "next/navigation";
+import { Search, X } from "lucide-react";
 import ButtonAddProduct from "@/components/buttonAddProduct";
 import SimpleDropdown from "@/components/ui/SimpleDropdown";
-import { ItemsCategory, Product } from "@/utils/types";
+import { Button } from "@/components/ui/button";
+import { Card, EmptyState } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
+import { Pager } from "@/components/ui/table";
+import { plural } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { ItemsCategory, ProductWithSalesCount } from "@/utils/types";
 import {
-  ChevronLeft,
-  ChevronRight,
-  ListChecks,
-  PackageOpen,
-  SlidersHorizontal,
-} from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useState, useTransition } from "react";
-import { Filter } from "../page";
+  inventory_url,
+  PAGE_SIZE,
+  sort_options,
+  stock_options,
+  type InventoryFilters,
+  type SortOrder,
+} from "../filters";
+import { category_label } from "../labels";
 import ProductList from "./ProductList";
-import Status from "./Status";
 
-export const PAGE_SIZE = 15;
+const no_filters = { q: "", stock: "all", category: "" } as const;
 
-export type InventoryStats = {
-  totalProducts: number;
-  productsAddedLastMonth: number;
-  lowStockProducts: number;
-  outOfStockProducts: number;
-  outOfStockSinceYesterday: number;
-  inventoryValue: number;
-  inventoryValueChange: number;
-  isInventoryValueDown: boolean;
-};
-
-type FilterOption = {
-  value: Filter;
-  label: string;
-};
-
+/** The product list with its search, filters and pages, all kept in the URL. */
 export default function InventoryClient({
   products,
-  stats,
+  product_count,
   total,
-  currentPage,
+  filters,
   categories,
+  is_admin,
 }: {
-  products: Product[];
-  stats: InventoryStats;
+  products: ProductWithSalesCount[];
+  /** Every product in the shop, whatever the filters. */
+  product_count: number;
+  /** Products that match the filters, on all pages. */
   total: number;
-  currentPage: number;
+  filters: InventoryFilters;
   categories: ItemsCategory[];
+  is_admin: boolean;
 }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const [isPending, startTransition] = useTransition();
-  const filterOptions: FilterOption[] = [
-    { value: "newest", label: "Newest" },
-    { value: "oldest", label: "Oldest" },
-    { value: "lowest price", label: "Lowest Price" },
-    { value: "highest price", label: "Highest Price" },
-    { value: "out of stock", label: "Out of Stock" },
-    { value: "low stock", label: "Low Stock" },
-  ];
+  const [pending, startTransition] = useTransition();
+  // The controls show the new choice at once, while the list catches up.
+  const [chosen, setChosen] = useOptimistic(filters);
+  // What is in the search box, until the list for it arrives.
+  const [typed, setTyped] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const search_box = useRef<HTMLInputElement>(null);
+  const term = typed ?? chosen.q;
 
-  const [selectedFilter, setSelectedFilter] = useState<Filter>("newest");
+  useEffect(() => () => clearTimeout(timer.current), []);
 
-  const total_pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const go = (changes: Partial<InventoryFilters>, replace = false) => {
+    clearTimeout(timer.current);
+    // Any change starts again at page 1, unless it is the page that changes.
+    const next = { ...chosen, q: term, page: 1, ...changes };
+    const url = inventory_url(next);
 
-  // work on filtering functionality
-  function push_params(params: Record<string, string>) {
-    const next = new URLSearchParams(searchParams.toString());
-    Object.entries(params).forEach(([k, v]) => next.set(k, v));
-    startTransition(() => router.push(`/inventory?${next.toString()}`));
+    startTransition(() => {
+      setChosen(next);
+      // Takes effect together with the new list, so letters typed while it
+      // loads stay in the box.
+      setTyped(null);
+      if (replace) router.replace(url, { scroll: false });
+      else router.push(url, { scroll: false });
+    });
+  };
+
+  const search = (value: string) => {
+    setTyped(value);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => go({ q: value }, true), 250);
+  };
+
+  if (product_count === 0) {
+    return (
+      <Card>
+        <EmptyState
+          title="No products yet"
+          body="Add what you sell, with its price and how many you have. Then it can be sold in the terminal."
+          action={
+            <ButtonAddProduct categories={categories} is_admin={is_admin} />
+          }
+        />
+      </Card>
+    );
   }
 
-  function handle_page(p: number) {
-    push_params({ page: String(p) });
-  }
-
-  function handle_filter(value: Filter) {
-    push_params({ filter: value, page: "1" });
-  }
-
-  const page_numbers = Array.from(
-    { length: total_pages },
-    (_, i) => i + 1,
-  ).filter(
-    (p) => p === 1 || p === total_pages || Math.abs(p - currentPage) <= 1,
-  );
+  const is_filtered =
+    chosen.q.trim() !== "" || chosen.stock !== "all" || chosen.category !== "";
 
   return (
-    <div className="max-w-360 mx-auto px-8 py-8">
-      {/* Page Header & Stats */}
-      <div className="flex flex-wrap justify-between items-end gap-3 mb-8">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-slate-900 dark:text-slate-100 text-4xl font-black leading-tight tracking-tight">
-            Inventory Management
-          </h1>
-          <p className="text-slate-500 dark:text-slate-400 text-base font-normal">
-            Real-time overview of your product stock and performance
-          </p>
-        </div>
-        <div className="flex gap-3">
-          {/* Add Product Button */}
-          <ButtonAddProduct categories={categories} />
-          <SimpleDropdown
-            placeholder="Filter products"
-            options={filterOptions}
-            icon={<SlidersHorizontal size={20} className="text-primary" />}
-            value={selectedFilter}
-            onChange={(value) => {
-              handle_filter(value as Filter);
-              setSelectedFilter(value as Filter);
+    <Card className="@container">
+      <div className="border-b border-border px-5 pt-4 pb-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Input
+            ref={search_box}
+            boxClassName="flex-1 basis-60"
+            lead={<Search aria-hidden />}
+            trail={
+              term !== "" && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="-mr-1.5"
+                  aria-label="Clear the search"
+                  onClick={() => {
+                    go({ q: "" }, true);
+                    search_box.current?.focus();
+                  }}
+                >
+                  <X aria-hidden />
+                </Button>
+              )
+            }
+            value={term}
+            onChange={(event) => search(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") go({}, true);
             }}
+            placeholder="Name or SKU"
+            aria-label="Search products by name or SKU"
+            autoComplete="off"
+            enterKeyHint="search"
+          />
+          <Segmented
+            label="Stock"
+            options={stock_options}
+            value={chosen.stock}
+            onChange={(stock) => go({ stock })}
+          />
+          <SimpleDropdown
+            label="Category"
+            options={[
+              { value: "", label: "All categories" },
+              ...categories.map((category) => ({
+                value: category.name,
+                label: category_label(category.name),
+              })),
+            ]}
+            value={chosen.category}
+            onChange={(category) => go({ category })}
+            className="w-auto max-w-56 min-w-36 max-sm:flex-1"
+          />
+          <SimpleDropdown
+            label="Sort by"
+            options={sort_options}
+            value={chosen.sort}
+            onChange={(sort) => go({ sort: sort as SortOrder })}
+            className="w-auto min-w-36 max-sm:flex-1"
           />
         </div>
+
+        <div className="mt-2 flex min-h-6 items-center gap-2 text-faint">
+          <p aria-live="polite">
+            {is_filtered
+              ? plural(total, "product matches", "products match")
+              : plural(total, "product")}
+          </p>
+          {is_filtered && (
+            <Button
+              variant="link"
+              size="xs"
+              className="text-sm"
+              onClick={() => go(no_filters)}
+            >
+              Clear filters
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Stats Cards */}
-      <Status stats={stats} />
-
-      {/* Inventory Table */}
       <div
-        className={`bg-white dark:bg-primary/5 rounded-2xl border border-slate-200 dark:border-primary/20 shadow-xl overflow-hidden flex flex-col mb-12 transition-opacity duration-200 ${isPending ? "opacity-50" : ""}`}
+        className={cn(
+          "transition-opacity duration-150 ease-soft",
+          pending && "opacity-60",
+        )}
+        aria-busy={pending}
       >
-        <div className="p-4 border-b border-slate-200 dark:border-primary/10 flex justify-between items-center bg-slate-50 dark:bg-primary/10">
-          <h3 className="font-bold flex items-center gap-2">
-            <ListChecks size={20} className="text-primary" />
-            Stock List
-          </h3>
-        </div>
-
         {products.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 px-6 text-center">
-            <div className="w-20 h-20 rounded-2xl bg-primary/10 flex items-center justify-center mb-6">
-              <PackageOpen size={40} className="text-primary" />
-            </div>
-            <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">
-              No products yet
-            </h3>
-            <p className="text-slate-500 dark:text-slate-400 text-sm max-w-sm mb-6">
-              Your inventory is empty. Add your first product to get started
-              with tracking stock and sales.
-            </p>
-          </div>
+          <EmptyState
+            title="No products match"
+            body="Try a shorter name, or clear the filters to see everything."
+            action={
+              <Button variant="outline" onClick={() => go(no_filters)}>
+                Clear filters
+              </Button>
+            }
+          />
         ) : (
-          <>
-            <div className="overflow-x-auto">
-              <ProductList products={products} categories={categories} />
-            </div>
-
-            {/* Pagination */}
-            <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200 dark:border-primary/10 bg-slate-50 dark:bg-primary/5">
-              <div className="text-slate-500 dark:text-slate-400 text-sm font-medium">
-                Showing{" "}
-                <span className="font-bold text-primary">
-                  {Math.min((currentPage - 1) * PAGE_SIZE + 1, total)}–
-                  {Math.min(currentPage * PAGE_SIZE, total)}
-                </span>{" "}
-                of{" "}
-                <span className="font-bold text-slate-900 dark:text-slate-100">
-                  {total.toLocaleString()}
-                </span>{" "}
-                products
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  disabled={currentPage <= 1 || isPending}
-                  onClick={() => handle_page(currentPage - 1)}
-                  className="p-2 text-slate-400 dark:text-slate-500 hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ChevronLeft size={20} />
-                </button>
-
-                {page_numbers.map((p, i) => {
-                  const prev = page_numbers[i - 1];
-                  return (
-                    <Fragment key={p}>
-                      {prev && p - prev > 1 && (
-                        <span
-                          key={`gap-${p}`}
-                          className="text-slate-400 dark:text-slate-600 px-1"
-                        >
-                          ...
-                        </span>
-                      )}
-                      <button
-                        key={p}
-                        onClick={() => handle_page(p)}
-                        disabled={isPending}
-                        className={`size-8 flex items-center justify-center rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
-                          p === currentPage
-                            ? "bg-primary text-white shadow-md shadow-primary/20"
-                            : "hover:bg-primary/20 dark:hover:bg-primary/20 text-slate-600 dark:text-slate-400"
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    </Fragment>
-                  );
-                })}
-
-                <button
-                  disabled={currentPage >= total_pages || isPending}
-                  onClick={() => handle_page(currentPage + 1)}
-                  className="p-2 text-slate-400 dark:text-slate-500 hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ChevronRight size={20} />
-                </button>
-              </div>
-            </div>
-          </>
+          <ProductList
+            products={products}
+            categories={categories}
+            is_admin={is_admin}
+          />
         )}
       </div>
-    </div>
+
+      <Pager
+        page={chosen.page}
+        page_size={PAGE_SIZE}
+        total={total}
+        onPage={(page) => go({ page })}
+        pending={pending}
+      />
+    </Card>
   );
 }

@@ -1,111 +1,105 @@
-import React from "react";
-import { Product } from "@prisma/client";
 import Link from "next/link";
-import { BarChart3 } from "lucide-react";
-import EditProductBtn from "./EditProduct";
-import { ItemsCategory } from "@prisma/client";
-import { is_low_stock_qty } from "@/lib/sale-rules";
+import { ProductThumb } from "@/components/ui/avatar";
+import { StockBadge } from "@/components/ui/status-badge";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { format_money } from "@/lib/format";
+import type { ItemsCategory, ProductWithSalesCount } from "@/utils/types";
+import { category_label } from "../labels";
+import DeleteProduct from "./DeleteProduct";
+import EditProduct from "./EditProduct";
 
+/**
+ * One page of products. The columns follow the width of the card around it
+ * (its @container), because the menu takes a share of the screen.
+ */
 export default function ProductList({
   products,
   categories,
+  is_admin,
 }: {
-  products: Product[];
+  products: ProductWithSalesCount[];
   categories: ItemsCategory[];
+  is_admin: boolean;
 }) {
   return (
-    <table className="w-full text-left border-collapse">
-      <thead>
-        <tr className="bg-white dark:bg-[#2d1e16] border-b border-slate-200 dark:border-primary/10">
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest">
-            Image
-          </th>
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest">
-            Product Name
-          </th>
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest">
-            Category
-          </th>
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest">
+    <Table>
+      <THead>
+        <tr>
+          <TH>Product</TH>
+          <TH className="@max-4xl:hidden">Category</TH>
+          <TH className="@max-xl:hidden">Stock</TH>
+          <TH numeric className="@max-2xl:hidden">
+            Cost
+          </TH>
+          <TH numeric className="@max-xl:pr-5">
             Price
-          </th>
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest">
-            Cost Price
-          </th>
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest">
-            Stock Count
-          </th>
-          <th className="px-6 py-4 text-slate-500 text-xs font-bold uppercase tracking-widest text-right">
-            Actions
-          </th>
+          </TH>
+          <TH className="@max-xl:hidden">
+            <span className="sr-only">Actions</span>
+          </TH>
         </tr>
-      </thead>
-      <tbody className="divide-y divide-slate-100 dark:divide-primary/5">
+      </THead>
+      <TBody>
         {products.map((product) => (
-          <tr
+          <TR
             key={product.id}
-            className="hover:bg-primary/5 transition-colors group"
+            className="transition-colors duration-150 ease-soft hover:bg-muted/60"
           >
-            <td className="px-6 py-4 whitespace-nowrap">
-              <div
-                className="bg-center bg-no-repeat aspect-square bg-cover rounded-md size-12 border border-slate-200 dark:border-primary/30 group-hover:border-primary/50 transition-colors"
-                data-alt={product.name}
-                style={{
-                  backgroundImage: `url("${product.image}")`,
-                }}
-              ></div>
-            </td>
-            <td className="px-6 py-4">
-              <div className="flex flex-col">
-                <Link
-                  href={`/inventory/${product.id}`}
-                  className="text-slate-900 dark:text-slate-100 font-bold text-sm hover:text-primary transition-colors"
-                >
-                  {product.name}
-                </Link>
-                <span className="text-slate-400 dark:text-slate-500 font-mono text-xs">
-                  SKU: {product.sku}
-                </span>
-              </div>
-            </td>
-            <td className="px-6 py-4 text-slate-500 dark:text-slate-400 text-sm">
-              {product.category}
-            </td>
-            <td className="px-6 py-4 text-slate-900 dark:text-slate-100 font-bold text-sm">
-              {product.price}
-            </td>
-            <td className="px-6 py-4 text-slate-500 dark:text-slate-400 font-medium text-sm">
-              {product.cost_price}
-            </td>
-            <td className="px-6 py-4">
-              {is_low_stock_qty(product.stock_qty) ? (
-                <span className="text-primary font-black text-sm flex items-center gap-1">
-                  {product.stock_qty}{" "}
-                  <span className="text-[10px] font-bold uppercase tracking-widest">
-                    (Low)
+            {/* Takes the width the other columns leave, and cuts long names. */}
+            <TD className="w-full max-w-0">
+              <Link
+                href={`/inventory/${product.id}`}
+                className="group flex items-center gap-3 rounded-lg"
+              >
+                <ProductThumb name={product.name} image={product.image} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium underline-offset-4 group-hover:underline">
+                    {product.name}
                   </span>
+                  <span className="block truncate font-mono text-xs text-faint">
+                    {product.sku}
+                  </span>
+                  {/* Phones have no room for a stock column. */}
+                  <StockBadge
+                    qty={product.stock_qty}
+                    className="mt-1.5 @xl:hidden"
+                  />
                 </span>
-              ) : (
-                <span className="text-slate-900 dark:text-slate-100 font-bold text-sm">
-                  {product.stock_qty}
-                </span>
-              )}
-            </td>
-            <td className="px-6 py-4 text-right">
-              <div className="flex justify-end gap-2">
-                <EditProductBtn categories={categories} product={product} />
-                <Link
-                  href={`/inventory/${product.id}`}
-                  className="px-4 py-2 bg-slate-800 dark:bg-slate-700 text-white rounded-lg text-xs font-bold hover:scale-105 transition-all flex items-center gap-1 cursor-pointer"
-                >
-                  <BarChart3 size={14} />
-                  Analytics
-                </Link>
+              </Link>
+            </TD>
+            <TD className="whitespace-nowrap text-muted-foreground @max-4xl:hidden">
+              {category_label(product.category)}
+            </TD>
+            <TD className="@max-xl:hidden">
+              <StockBadge qty={product.stock_qty} />
+            </TD>
+            <TD numeric className="text-muted-foreground @max-2xl:hidden">
+              {format_money(product.cost_price)}
+            </TD>
+            <TD numeric className="@max-xl:pr-5">
+              {format_money(product.price)}
+            </TD>
+            <TD className="@max-xl:hidden">
+              <div className="flex justify-end gap-1">
+                <EditProduct
+                  product={product}
+                  categories={categories}
+                  is_admin={is_admin}
+                  icon_only
+                />
+                {is_admin && (
+                  <DeleteProduct
+                    product_id={product.id}
+                    product_name={product.name}
+                    sales_count={product._count.sale_items}
+                    icon_only
+                  />
+                )}
               </div>
-            </td>
-          </tr>
+            </TD>
+          </TR>
         ))}
-      </tbody>
-    </table>
+      </TBody>
+    </Table>
   );
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import cloudinary from "@/lib/cloudinary";
 import { auth } from "@/lib/auth";
+import { is_image_in_use } from "@/app/inventory/images";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
@@ -86,6 +87,15 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json(
         { error: "No public_id provided" },
         { status: 400 }
+      );
+    }
+
+    // Only uploads nobody saved can be deleted here. A saved photo goes when
+    // its product is deleted or gets a new one.
+    if (typeof public_id !== "string" || (await is_image_in_use(public_id))) {
+      return NextResponse.json(
+        { error: "This photo is in use" },
+        { status: 409 }
       );
     }
 
