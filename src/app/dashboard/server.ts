@@ -1,26 +1,45 @@
 // Server-side data fetching helpers (not Server Actions)
 
 import { prisma } from "@/lib/db";
-import { RecentTransactionsWithCustomerName } from "@/utils/types";
-import { resolve_range, shop_now, shop_day_key } from "@/lib/dates";
+import {
+  resolve_range,
+  shop_day_key,
+  shop_now,
+  to_shop_time,
+} from "@/lib/dates";
 import { LOW_STOCK_THRESHOLD } from "@/lib/sale-rules";
 
 export type DashboardStats = {
   total_sales: number;
   /** null when the selected period has no prior period to compare against. */
-  total_sales_change: number | null;
+  previous_sales: number | null;
   net_profit: number;
   pending_debts: number;
+  /** How many sales still have something left to pay. */
+  unpaid_sales: number;
   low_stock_count: number;
 };
 
-export type SalesTrendDay = {
+export type TrendPoint = {
+  /** Short text for the axis: "Tue", "12 Dec" or "Dec". */
   label: string;
-  date: string;
+  /** Full text for the tooltip: "Tue 22 Dec 2026" or "December 2026". */
+  title: string;
   total: number;
+  /** The same day in the period before, when there is one to compare with. */
+  before: number | null;
+  before_title: string | null;
+};
+
+export type SalesTrend = {
+  points: TrendPoint[];
+  /** "today" means only the last point belongs to the selected period. */
+  highlight: "all" | "today";
+  unit: "day" | "month";
 };
 
 export type BestSeller = {
+  product_id: string;
   product_name: string;
   total_qty: number;
 };
@@ -28,16 +47,21 @@ export type BestSeller = {
 export type RecentTransaction = {
   id: string;
   created_at: Date;
-  customer_name: string;
+  customer_name: string | null;
   total_amount: number;
+  remaining: number;
   payment_method: string;
+  status: string;
 };
 
 export type DebtClearance = {
-  customer_name: string;
-  initial: string;
+  id: string;
+  sale_id: string;
+  customer_id: string | null;
+  customer_name: string | null;
   created_at: Date;
   amount_paid: number;
+  payment_method: string;
 };
 
 export async function get_dashboard_stats(
@@ -45,7 +69,7 @@ export async function get_dashboard_stats(
 ): Promise<DashboardStats> {
   const { current, previous } = resolve_range(filter);
 
-  const [current_agg, prev_agg, pending_debts_agg, low_stock_count, sold_items] =
+  const [current_agg, prev_agg, debts_agg, low_stock_count, sold_items] =
     await Promise.all([
       prisma.sale.aggregate({
         where: {
@@ -66,6 +90,7 @@ export async function get_dashboard_stats(
           remaining: { gt: 0 },
         },
         _sum: { remaining: true },
+        _count: true,
       }),
       prisma.product.count({
         where: { stock_qty: { lte: LOW_STOCK_THRESHOLD } },
@@ -85,19 +110,6 @@ export async function get_dashboard_stats(
       }),
     ]);
 
-  const total_sales = current_agg._sum.total_amount ?? 0;
-
-  let total_sales_change: number | null = null;
-  if (prev_agg) {
-    const total_sales_prev = prev_agg._sum.total_amount ?? 0;
-    if (total_sales_prev > 0) {
-      total_sales_change =
-        ((total_sales - total_sales_prev) / total_sales_prev) * 100;
-    } else {
-      total_sales_change = total_sales > 0 ? 100 : 0;
-    }
-  }
-
   // Profit uses the cost captured at sale time; older rows predate that column
   // and fall back to the product's current cost.
   const net_profit = sold_items.reduce((acc, item) => {
@@ -105,67 +117,103 @@ export async function get_dashboard_stats(
     return acc + (item.unit_price - cost) * item.quantity;
   }, 0);
 
-  const pending_debts = pending_debts_agg._sum.remaining ?? 0;
-
   return {
-    total_sales,
-    total_sales_change,
+    total_sales: current_agg._sum.total_amount ?? 0,
+    previous_sales: prev_agg ? (prev_agg._sum.total_amount ?? 0) : null,
     net_profit,
-    pending_debts,
+    pending_debts: debts_agg._sum.remaining ?? 0,
+    unpaid_sales: debts_agg._count,
     low_stock_count,
   };
 }
 
+/**
+ * The chart behind the page's period. One day on its own is a single bar, so
+ * "Today" shows the week leading up to it. "All time" goes by month and stops
+ * at a year.
+ */
 export async function get_sales_trend(
   filter: string = "daily",
-): Promise<SalesTrendDay[]> {
-  const today = shop_now();
+): Promise<SalesTrend> {
+  if (filter === "all") return get_monthly_trend();
 
-  // The chart labels itself "Last 7/30 Operating Days", so the window is
-  // deliberately fixed rather than following the page filter's full range.
-  const num_days = filter === "monthly" || filter === "all" ? 29 : 6;
+  const today = shop_now();
+  const days = filter === "monthly" ? 30 : 7;
+  // Only a week lines up with the one before it, Monday against Monday.
+  const compare = filter === "weekly";
+  const from = today
+    .subtract(compare ? days * 2 - 1 : days - 1, "day")
+    .startOf("day");
 
   const sales = await prisma.sale.findMany({
     where: {
-      created_at: {
-        gte: today.subtract(num_days, "day").startOf("day").toDate(),
-        lte: today.endOf("day").toDate(),
-      },
+      created_at: { gte: from.toDate(), lte: today.endOf("day").toDate() },
     },
-    select: {
-      created_at: true,
-      total_amount: true,
-    },
+    select: { created_at: true, total_amount: true },
   });
 
-  const totals_by_day = new Map<string, number>();
+  const totals = new Map<string, number>();
   for (const sale of sales) {
     const key = shop_day_key(sale.created_at);
-    totals_by_day.set(key, (totals_by_day.get(key) ?? 0) + sale.total_amount);
+    totals.set(key, (totals.get(key) ?? 0) + sale.total_amount);
   }
 
-  const days: SalesTrendDay[] = [];
-  for (let i = num_days; i >= 0; i--) {
-    const d = today.subtract(i, "day");
-    const date_str = d.format("YYYY-MM-DD");
+  const points: TrendPoint[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const day = today.subtract(i, "day");
+    const day_before = day.subtract(days, "day");
 
-    days.push({
-      label: num_days > 7 ? d.format("MMM D") : d.format("ddd"),
-      date: date_str,
-      total: totals_by_day.get(date_str) ?? 0,
+    points.push({
+      label: day.format(days > 7 ? "D MMM" : "ddd"),
+      title: day.format("ddd D MMM YYYY"),
+      total: totals.get(day.format("YYYY-MM-DD")) ?? 0,
+      before: compare
+        ? (totals.get(day_before.format("YYYY-MM-DD")) ?? 0)
+        : null,
+      before_title: compare ? day_before.format("ddd D MMM YYYY") : null,
     });
   }
 
-  return days;
+  return { points, highlight: filter === "daily" ? "today" : "all", unit: "day" };
 }
 
-type SaleItemGroupByResult = {
-  product_id: string;
-  product_name: string;
-  _sum: {
-    quantity: number | null;
-  };
-};
+async function get_monthly_trend(): Promise<SalesTrend> {
+  const this_month = shop_now().startOf("month");
+  const year_ago = this_month.subtract(11, "month");
+
+  const sales = await prisma.sale.findMany({
+    where: { created_at: { gte: year_ago.toDate() } },
+    select: { created_at: true, total_amount: true },
+    orderBy: { created_at: "asc" },
+  });
+
+  const totals = new Map<string, number>();
+  for (const sale of sales) {
+    const key = to_shop_time(sale.created_at).format("YYYY-MM");
+    totals.set(key, (totals.get(key) ?? 0) + sale.total_amount);
+  }
+
+  // Starts at the first month with a sale, so a new shop doesn't open on a
+  // row of empty months.
+  const first = sales[0]
+    ? to_shop_time(sales[0].created_at).startOf("month")
+    : this_month;
+  const months = this_month.diff(first, "month") + 1;
+
+  const points: TrendPoint[] = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const month = this_month.subtract(i, "month");
+    points.push({
+      label: month.format("MMM"),
+      title: month.format("MMMM YYYY"),
+      total: totals.get(month.format("YYYY-MM")) ?? 0,
+      before: null,
+      before_title: null,
+    });
+  }
+
+  return { points, highlight: "all", unit: "month" };
+}
 
 export async function get_best_sellers(
   filter: string = "daily",
@@ -187,10 +235,11 @@ export async function get_best_sellers(
         quantity: "desc",
       },
     },
-    take: 5,
+    take: 6,
   });
 
-  return sale_items.map((item: SaleItemGroupByResult) => ({
+  return sale_items.map((item) => ({
+    product_id: item.product_id,
     product_name: item.product_name,
     total_qty: item._sum.quantity ?? 0,
   }));
@@ -206,27 +255,22 @@ export async function get_recent_transactions(
       created_at: { gte: current.start, lte: current.end },
     },
     orderBy: { created_at: "desc" },
-    take: 5,
-    include: {
+    take: 6,
+    select: {
+      id: true,
+      created_at: true,
+      total_amount: true,
+      remaining: true,
+      payment_method: true,
+      status: true,
       customer: { select: { name: true } },
     },
   });
 
-  return sales.map((s: RecentTransactionsWithCustomerName) => ({
-    id: s.id,
-    created_at: s.created_at,
-    customer_name: s.customer?.name ?? "Walk-in",
-    total_amount: s.total_amount,
-    payment_method: s.payment_method,
+  return sales.map(({ customer, ...sale }) => ({
+    ...sale,
+    customer_name: customer?.name ?? null,
   }));
-}
-
-function customer_initials(name: string) {
-  const parts = name.split(" ").filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-  return name.substring(0, 2).toUpperCase();
 }
 
 export async function get_recent_debt_clearances(
@@ -239,24 +283,26 @@ export async function get_recent_debt_clearances(
       created_at: { gte: current.start, lte: current.end },
     },
     orderBy: { created_at: "desc" },
-    take: 5,
+    take: 6,
     select: {
+      id: true,
+      sale_id: true,
       repaid_amount: true,
+      payment_method: true,
       created_at: true,
       sale: {
-        select: { customer: { select: { name: true } } },
+        select: { customer: { select: { id: true, name: true } } },
       },
     },
   });
 
-  return repayments.map((r) => {
-    const name = r.sale.customer?.name ?? "Unknown";
-
-    return {
-      customer_name: name,
-      initial: customer_initials(name),
-      created_at: r.created_at,
-      amount_paid: r.repaid_amount,
-    };
-  });
+  return repayments.map((repayment) => ({
+    id: repayment.id,
+    sale_id: repayment.sale_id,
+    customer_id: repayment.sale.customer?.id ?? null,
+    customer_name: repayment.sale.customer?.name ?? null,
+    created_at: repayment.created_at,
+    amount_paid: repayment.repaid_amount,
+    payment_method: repayment.payment_method,
+  }));
 }

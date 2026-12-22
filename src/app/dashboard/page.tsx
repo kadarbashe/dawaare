@@ -1,62 +1,98 @@
-import Topbar from "@/components/Topbar";
-import StatusCard from "@/components/StatusCard";
-import {
-  DollarSign,
-  TrendingUp,
-  TrendingDown,
-  AlertTriangle,
-  Package,
-  BarChart3,
-} from "lucide-react";
 import Link from "next/link";
+import FilterButtons from "@/components/FilterButtons";
+import PageBody from "@/components/PageBody";
+import Topbar from "@/components/Topbar";
+import { Button } from "@/components/ui/button";
 import {
-  get_dashboard_stats,
-  get_sales_trend,
+  Card,
+  CardHeader,
+  EmptyState,
+  Stat,
+  StatStrip,
+} from "@/components/ui/card";
+import { StatusBadge } from "@/components/ui/status-badge";
+import {
+  format_count,
+  format_day,
+  format_money,
+  format_time,
+  payment_label,
+  plural,
+} from "@/lib/format";
+import { LOW_STOCK_THRESHOLD } from "@/lib/sale-rules";
+import {
   get_best_sellers,
-  get_recent_transactions,
+  get_dashboard_stats,
   get_recent_debt_clearances,
-  BestSeller,
-  RecentTransaction,
-  DebtClearance,
+  get_recent_transactions,
+  get_sales_trend,
+  type SalesTrend,
 } from "./server";
 import { SalesTrendChart } from "./SalesTrendChart";
-import { to_shop_time } from "@/lib/dates";
-import FilterButtons from "@/components/FilterButtons";
-import ButtomAcionBar from "../terminal/_components/ButtomAcionBar";
 
-function format_payment(method: string) {
-  switch (method) {
-    case "ZAAD":
-      return "Zaad";
-    case "E_DAHAB":
-      return "eDahab";
-    case "CASH":
-      return "Cash";
-    default:
-      return method;
-  }
-}
+type Period = {
+  /** Follows a noun: "Sales today", "Best sellers, last 7 days". */
+  suffix: string;
+  /** Finishes "Up 12% from ...". */
+  before: string;
+  /** Names the grey bars, when the chart compares two periods. */
+  legend: string;
+  chart: string;
+  /** Finishes "Nothing sold ...". */
+  empty: string;
+};
 
-function format_date(date: Date) {
-  return to_shop_time(date).format("MMM D, YYYY");
-}
+const periods: Record<string, Period> = {
+  daily: {
+    suffix: " today",
+    before: "yesterday",
+    legend: "",
+    chart: "Sales by day, last 7 days",
+    empty: "today",
+  },
+  weekly: {
+    suffix: ", last 7 days",
+    before: "the 7 days before",
+    legend: "The 7 days before",
+    chart: "Sales by day, last 7 days",
+    empty: "in the last 7 days",
+  },
+  monthly: {
+    suffix: ", last 30 days",
+    before: "the 30 days before",
+    legend: "",
+    chart: "Sales by day, last 30 days",
+    empty: "in the last 30 days",
+  },
+  all: {
+    suffix: ", all time",
+    before: "",
+    legend: "",
+    chart: "Sales by month",
+    empty: "yet",
+  },
+};
 
-function format_time(date: Date) {
-  return to_shop_time(date).format("hh:mm A");
+/** "Up 12% from yesterday" */
+function comparison(current: number, previous: number | null, before: string) {
+  if (previous === null) return "Including what is still owed";
+  if (previous === 0) return `Nothing sold ${before}`;
+
+  const change = Math.round(((current - previous) / previous) * 100);
+  if (change === 0) return `Same as ${before}`;
+  return `${change > 0 ? "Up" : "Down"} ${Math.abs(change)}% from ${before}`;
 }
 
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{
-    filter?: string;
-  }>;
+  searchParams: Promise<{ filter?: string }>;
 }) {
   const params = await searchParams;
-  const filter = params.filter ?? "daily";
+  const filter = params.filter && params.filter in periods ? params.filter : "daily";
+  const period = periods[filter];
 
-  // the trend is the total amount of sales in that period of time
-  const [stats, trend, best_sellers, transactions, debt_clearances] =
+  const [stats, trend, best_sellers, transactions, repayments] =
     await Promise.all([
       get_dashboard_stats(filter),
       get_sales_trend(filter),
@@ -65,316 +101,221 @@ export default async function DashboardPage({
       get_recent_debt_clearances(filter),
     ]);
 
+  const margin =
+    stats.total_sales > 0
+      ? Math.round((stats.net_profit / stats.total_sales) * 100)
+      : null;
+  const most_sold = best_sellers[0]?.total_qty || 1;
+
   return (
     <>
-      <Topbar page="Dashboard" />
+      <Topbar page="Dashboard">
+        <FilterButtons />
+      </Topbar>
 
-      <main className="flex-1 overflow-y-auto bg-background-light dark:bg-[#1a110c]">
-        <div className="max-w-360 mx-auto px-8 py-8">
-          {/* Page Header */}
-          <div className="flex justify-between items-center mb-8">
-            <div>
-              <h1 className="text-slate-900 dark:text-slate-100 text-4xl font-black leading-tight tracking-tight">
-                Dashboard
-              </h1>
-              <p className="text-slate-500 dark:text-slate-400 text-base font-normal mt-1">
-                Real-time overview of your shop performance
-              </p>
-            </div>
-            <FilterButtons />
-          </div>
+      <PageBody>
+        <StatStrip>
+          <Stat
+            label={`Sales${period.suffix}`}
+            value={format_money(stats.total_sales)}
+            note={comparison(
+              stats.total_sales,
+              stats.previous_sales,
+              period.before,
+            )}
+          />
+          <Stat
+            label={`Profit${period.suffix}`}
+            value={format_money(stats.net_profit)}
+            note={margin === null ? "No sales to earn from" : `${margin}% of sales`}
+          />
+          <Stat
+            label="Owed by customers"
+            value={format_money(stats.pending_debts)}
+            note={
+              stats.unpaid_sales > 0
+                ? `On ${plural(stats.unpaid_sales, "sale")}`
+                : "Nobody owes anything"
+            }
+            href="/customers"
+          />
+          <Stat
+            label="Low stock"
+            value={format_count(stats.low_stock_count)}
+            note={
+              stats.low_stock_count > 0
+                ? `Products with ${LOW_STOCK_THRESHOLD} or fewer left`
+                : "Everything is well stocked"
+            }
+            href="/inventory?filter=low+stock"
+          />
+        </StatStrip>
 
-          {/* Quick Stats Row */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-            <StatusCard
-              title={`Total Sales ${filter === "weekly" ? "This Week" : filter === "monthly" ? "This Month" : filter === "all" ? "All Time" : "Today"}`}
-              value={`$${stats.total_sales.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
-              description={
-                stats.total_sales_change === null
-                  ? "Billed, including unpaid debts"
-                  : `${stats.total_sales_change >= 0 ? "+" : ""}${stats.total_sales_change.toFixed(1)}% from ${filter === "weekly" ? "last week" : filter === "monthly" ? "last month" : "yesterday"}`
-              }
-              variant={
-                stats.total_sales_change === null || stats.total_sales_change >= 0
-                  ? "success"
-                  : "danger"
-              }
-              icon={<DollarSign size={20} className="text-primary" />}
-              trendIcon={
-                stats.total_sales_change !== null &&
-                stats.total_sales_change < 0 ? (
-                  <TrendingDown size={12} />
-                ) : (
-                  <TrendingUp size={12} />
-                )
-              }
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card className="lg:col-span-2">
+            <CardHeader
+              title={period.chart}
+              action={<TrendLegend trend={trend} before={period.legend} />}
             />
-
-            <div className="flex flex-col gap-2 rounded-2xl p-6 border border-slate-200 dark:border-primary/30 bg-white dark:bg-background-dark shadow-lg">
-              <div className="flex justify-between items-start">
-                <p className="text-slate-500 dark:text-slate-400 text-xs font-bold uppercase tracking-widest">
-                  Net Profit
-                </p>
-                <TrendingUp size={20} className="text-primary" />
-              </div>
-              <p className="text-slate-900 dark:text-slate-100 text-3xl font-black">
-                $
-                {stats.net_profit.toLocaleString("en-US", {
-                  minimumFractionDigits: 2,
-                })}
-              </p>
-              <p className="text-[10px] text-slate-400 dark:text-slate-500">
-                Margin on sales billed this period
-              </p>
-              <div className="mt-1 h-2 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-primary rounded-full transition-all"
-                  style={{
-                    width: `${Math.max(Math.min((stats.net_profit / (stats.total_sales || 1)) * 100, 100), 0)}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            <StatusCard
-              title="Pending Debts"
-              value={`$${stats.pending_debts.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
-              description={
-                stats.pending_debts > 0
-                  ? "Outstanding across all time"
-                  : "No pending debts"
-              }
-              variant={stats.pending_debts > 0 ? "danger" : "success"}
-              icon={<AlertTriangle size={20} className="text-primary" />}
-              trendIcon={
-                stats.pending_debts > 0 ? (
-                  <AlertTriangle size={12} />
-                ) : (
-                  <TrendingUp size={12} />
-                )
-              }
+            <SalesTrendChart
+              trend={trend}
+              summary={`${period.chart}. ${format_money(
+                trend.points.reduce((sum, point) => sum + point.total, 0),
+              )} in total.`}
             />
+          </Card>
 
-            <StatusCard
-              title="Low Stock Count"
-              value={stats.low_stock_count.toString()}
-              description={
-                stats.low_stock_count > 0
-                  ? "Items need restocking"
-                  : "All items well stocked"
-              }
-              variant={stats.low_stock_count > 0 ? "danger" : "success"}
-              icon={<Package size={20} className="text-primary" />}
-              trendIcon={
-                stats.low_stock_count > 0 ? (
-                  <AlertTriangle size={12} />
-                ) : (
-                  <TrendingUp size={12} />
-                )
-              }
-            />
-          </div>
-
-          {/* Charts Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-            {/* Sales Trend (2/3 width) */}
-            <SalesTrendChart trend={trend} filter={filter} />
-
-            {/* Best Sellers (1/3 width) */}
-            <div className="bg-white dark:bg-primary/5 rounded-2xl border border-slate-200 dark:border-primary/20 shadow-xl p-8">
-              <div className="flex justify-between items-center mb-8">
-                <div>
-                  <h2 className="text-lg font-black text-slate-900 dark:text-slate-100 tracking-tight">
-                    Best Sellers
-                  </h2>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                    Top Products{" "}
-                    {filter === "weekly"
-                      ? "This Week"
-                      : filter === "monthly"
-                        ? "This Month"
-                        : filter === "all"
-                          ? "All Time"
-                          : "Today"}
-                  </p>
-                </div>
-                <BarChart3 size={20} className="text-primary" />
-              </div>
-              {best_sellers.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-slate-400 dark:text-slate-600">
-                  <Package size={32} className="mb-3 opacity-30" />
-                  <p className="text-sm font-bold">No sales data yet</p>
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  {best_sellers.map((item: BestSeller, i: number) => {
-                    const max_qty = best_sellers[0].total_qty || 1;
-                    const pct = (item.total_qty / max_qty) * 100;
-                    return (
-                      <div key={i} className="space-y-2">
-                        <div className="flex justify-between text-[10px] font-bold uppercase tracking-widest">
-                          <span className="text-slate-900 dark:text-slate-100 truncate pr-2">
-                            {item.product_name}
-                          </span>
-                          <span className="text-primary whitespace-nowrap">
-                            {item.total_qty} Units
-                          </span>
-                        </div>
-                        <div className="h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-primary rounded-full transition-all"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Tables Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-12">
-            {/* Recent Transactions */}
-            <div className="bg-white dark:bg-primary/5 rounded-2xl border border-slate-200 dark:border-primary/20 shadow-xl overflow-hidden">
-              <div className="p-6 border-b border-slate-200 dark:border-primary/10 flex justify-between items-center">
-                <h2 className="text-lg font-black text-slate-900 dark:text-slate-100 tracking-tight uppercase">
-                  Recent Transactions
-                </h2>
-                <Link
-                  href="/sales"
-                  className="text-[10px] font-black text-primary uppercase tracking-[0.2em] hover:underline"
-                >
-                  View All
-                </Link>
-              </div>
-              {transactions.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-slate-400 dark:text-slate-600">
-                  <DollarSign size={32} className="mb-3 opacity-30" />
-                  <p className="text-sm font-bold">No transactions yet</p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-[#2d1e16] text-[10px] font-black uppercase tracking-widest text-slate-500">
-                        <th className="px-6 py-4">Time</th>
-                        <th className="px-6 py-4">Customer</th>
-                        <th className="px-6 py-4">Amount</th>
-                        <th className="px-6 py-4">Method</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-primary/5">
-                      {transactions.map((tx: RecentTransaction) => (
-                        <tr
-                          key={tx.id}
-                          className="hover:bg-slate-50 dark:hover:bg-primary/5 transition-colors"
-                        >
-                          <td className="px-6 py-4">
-                            <div className="flex flex-col">
-                              <span className="text-xs font-mono text-slate-500">
-                                {format_time(tx.created_at)}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {format_date(tx.created_at)}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-xs font-bold text-slate-900 dark:text-slate-100">
-                            {tx.customer_name}
-                          </td>
-                          <td className="px-6 py-4 text-xs font-black text-primary">
-                            $
-                            {tx.total_amount.toLocaleString("en-US", {
-                              minimumFractionDigits: 2,
-                            })}
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="px-2 py-1 bg-slate-200 dark:bg-slate-800 text-[10px] font-bold rounded text-slate-600 dark:text-slate-400 uppercase">
-                              {format_payment(tx.payment_method)}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* Recent Debt Clearances */}
-            <div className="bg-white dark:bg-primary/5 rounded-2xl border border-slate-200 dark:border-primary/20 shadow-xl overflow-hidden">
-              <div className="p-6 border-b border-slate-200 dark:border-primary/10 flex justify-between items-center">
-                <h2 className="text-lg font-black text-slate-900 dark:text-slate-100 tracking-tight uppercase">
-                  Debt Clearances
-                </h2>
-                <Link
-                  href="/sales"
-                  className="text-[10px] font-black text-primary uppercase tracking-[0.2em] hover:underline"
-                >
-                  Full Ledger
-                </Link>
-              </div>
-              {debt_clearances.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-slate-400 dark:text-slate-600">
-                  <AlertTriangle size={32} className="mb-3 opacity-30" />
-                  <p className="text-sm font-bold">No debt clearances yet</p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-[#2d1e16] text-[10px] font-black uppercase tracking-widest text-slate-500">
-                        <th className="px-6 py-4">Customer Name</th>
-                        <th className="px-6 py-4">Date</th>
-                        <th className="px-6 py-4 text-right">Amount Paid</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-primary/5">
-                      {debt_clearances.map((dc: DebtClearance) => (
-                        <tr
-                          key={`${dc.customer_name}-${dc.created_at.toISOString()}`}
-                          className="hover:bg-slate-50 dark:hover:bg-primary/5 transition-colors"
-                        >
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-3">
-                              <div className="size-7 rounded-full bg-primary/20 flex items-center justify-center text-[10px] font-black text-primary shrink-0">
-                                {dc.initial}
-                              </div>
-                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                                {dc.customer_name}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-xs text-slate-500">
-                            {format_date(dc.created_at)}
-                          </td>
-                          <td className="px-6 py-4 text-xs font-black text-emerald-500 text-right">
-                            $
-                            {dc.amount_paid.toLocaleString("en-US", {
-                              minimumFractionDigits: 2,
-                            })}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
+          <Card>
+            <CardHeader title="Best sellers" />
+            {best_sellers.length === 0 ? (
+              <EmptyState title={`Nothing sold ${period.empty}`} />
+            ) : (
+              <ol className="flex flex-col gap-4 px-5 pt-1 pb-5">
+                {best_sellers.map((item) => (
+                  <li key={`${item.product_id}-${item.product_name}`}>
+                    <div className="flex items-baseline justify-between gap-4">
+                      <Link
+                        href={`/inventory/${item.product_id}`}
+                        className="min-w-0 truncate hover:underline"
+                      >
+                        {item.product_name}
+                      </Link>
+                      <span className="shrink-0 text-muted-foreground tabular-nums">
+                        {format_count(item.total_qty)} sold
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1 rounded-full bg-muted" aria-hidden>
+                      <div
+                        className="h-full rounded-full bg-foreground/35"
+                        style={{
+                          width: `${(item.total_qty / most_sold) * 100}%`,
+                        }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Card>
         </div>
-      </main>
 
-      {/* Bottom Status Bar */}
-      <ButtomAcionBar
-        shortcuts={[
-          { label: "Search", key: "CTR+K" },
-          { label: "Cancel", key: "ESC" },
-        ]}
-        pathname={"/dashboard"}
-      />
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          <Card>
+            <CardHeader
+              title="Recent sales"
+              action={
+                <Button variant="ghost" size="sm" className="-mr-2" asChild>
+                  <Link href="/sales">All sales</Link>
+                </Button>
+              }
+            />
+            {transactions.length === 0 ? (
+              <EmptyState
+                title={`Nothing sold ${period.empty}`}
+                action={
+                  <Button variant="outline" asChild>
+                    <Link href="/terminal">Open the terminal</Link>
+                  </Button>
+                }
+              />
+            ) : (
+              <ul className="divide-y divide-border border-t border-border">
+                {transactions.map((sale) => (
+                  <li key={sale.id}>
+                    <Link
+                      href={`/sales?sale=${sale.id}`}
+                      className="flex min-h-15 items-center gap-4 px-5 py-2 transition-colors duration-150 ease-soft hover:bg-muted/60 focus-visible:-outline-offset-2"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">
+                          {sale.customer_name ?? "Walk-in"}
+                        </span>
+                        <span className="block truncate text-faint">
+                          {format_day(sale.created_at)},{" "}
+                          {format_time(sale.created_at)},{" "}
+                          {payment_label(sale.payment_method)}
+                        </span>
+                      </span>
+                      <StatusBadge status={sale.status} />
+                      <span className="w-22 shrink-0 text-right font-medium tabular-nums">
+                        {format_money(sale.total_amount)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Debts paid back"
+              action={
+                <Button variant="ghost" size="sm" className="-mr-2" asChild>
+                  <Link href="/customers">All debts</Link>
+                </Button>
+              }
+            />
+            {repayments.length === 0 ? (
+              <EmptyState
+                title={
+                  filter === "all"
+                    ? "No debts paid back yet"
+                    : `No debts paid back ${period.empty}`
+                }
+                body="Payments recorded on a customer's page show up here."
+              />
+            ) : (
+              <ul className="divide-y divide-border border-t border-border">
+                {repayments.map((repayment) => (
+                  <li key={repayment.id}>
+                    <Link
+                      href={
+                        repayment.customer_id
+                          ? `/customers/${repayment.customer_id}/${repayment.sale_id}`
+                          : `/sales?sale=${repayment.sale_id}`
+                      }
+                      className="flex min-h-15 items-center gap-4 px-5 py-2 transition-colors duration-150 ease-soft hover:bg-muted/60 focus-visible:-outline-offset-2"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">
+                          {repayment.customer_name ?? "Deleted customer"}
+                        </span>
+                        <span className="block truncate text-faint">
+                          {format_day(repayment.created_at)},{" "}
+                          {format_time(repayment.created_at)},{" "}
+                          {payment_label(repayment.payment_method)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right font-medium tabular-nums">
+                        {format_money(repayment.amount_paid)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+      </PageBody>
     </>
+  );
+}
+
+/** Only shown when there are two things on the chart to tell apart. */
+function TrendLegend({ trend, before }: { trend: SalesTrend; before: string }) {
+  if (trend.points.every((point) => point.before === null)) return null;
+
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+      <li className="flex items-center gap-2">
+        <span className="size-2.5 rounded-[3px] bg-chart-1" aria-hidden />
+        This period
+      </li>
+      <li className="flex items-center gap-2">
+        <span className="size-2.5 rounded-[3px] bg-chart-2" aria-hidden />
+        {before}
+      </li>
+    </ul>
   );
 }
