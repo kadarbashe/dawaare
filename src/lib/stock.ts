@@ -27,7 +27,7 @@ export async function take_stock(
       error.code === "P2025"
     ) {
       throw new RuleError(
-        `Not enough stock for "${product_name}". Please refresh and try again.`,
+        `Not enough ${product_name} left in stock. Lower the quantity and try again.`,
       );
     }
     throw error;

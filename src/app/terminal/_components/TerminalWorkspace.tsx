@@ -1,186 +1,199 @@
 "use client";
 
-import React, { useState } from "react";
-import { Scanner } from "@yudiel/react-qr-scanner";
-import { Barcode, SearchIcon, X } from "lucide-react";
-import CartTable from "./CartTable";
-import SummarySidebar from "./SummarySidebar";
-import ButtomAcionBar from "./ButtomAcionBar";
-import TerminalSearchOverlay from "./TerminalSearchOverlay";
-import {
-  TerminalProvider,
-  TerminalProduct,
-  useTerminal,
-  Customer,
-} from "../_context/TerminalContext";
-import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { ScanBarcode } from "lucide-react";
 import toast from "react-hot-toast";
-
-function WorkspaceContent() {
-  const { products, addToCart } = useTerminal();
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isScanning, setIsScanning] = useState(true);
-  const pathname = usePathname();
-
-  const handleSelectProduct = (product: TerminalProduct) => {
-    addToCart(product);
-    setIsSearchOpen(false);
-  };
-
-  const handleScan = (detectedCodes: { rawValue: string }[]) => {
-    if (detectedCodes.length > 0) {
-      const scannedValue = detectedCodes[0].rawValue;
-      const matched = products.find(
-        (p) => p.sku.toLowerCase() === scannedValue.toLowerCase(),
-      );
-      if (matched) {
-        addToCart(matched);
-      }
-      setIsScanning(false);
-    }
-  };
-
-  // Listen for F10 to open search, F9 to toggle scanner
-  React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "F10") {
-        e.preventDefault();
-        setIsSearchOpen(true);
-      }
-      if (e.key === "F9") {
-        e.preventDefault();
-        setIsScanning((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
-  return (
-    <>
-      <main className="flex flex-1 overflow-hidden relative">
-        {/* Left Side: Scanning Zone */}
-        <section className="w-[70%] flex flex-col p-8 gap-6 overflow-hidden">
-          {/* Search & Barcode Area */}
-          <div className="flex gap-3">
-            <div
-              className="relative group flex-1 cursor-text"
-              onClick={() => setIsSearchOpen(true)}
-            >
-              <div className="absolute inset-y-0 left-0 pl-5 flex items-center pointer-events-none">
-                <SearchIcon size={24} className="text-primary" />
-              </div>
-              <div className="w-full h-14 bg-white dark:bg-[#2d1e16] border border-slate-200 dark:border-primary/20 rounded-md pl-14 pr-16 text-lg font-medium text-slate-400 dark:text-slate-500 hover:border-primary transition-all shadow-sm flex items-center">
-                Type product name or SKU & press enter...
-              </div>
-              <div className="absolute inset-y-0 right-5 flex items-center pointer-events-none">
-                <kbd className="px-2 py-1 bg-primary/10 dark:bg-primary/20 border border-primary/20 dark:border-primary/30 rounded text-xs font-bold text-primary">
-                  F10
-                </kbd>
-              </div>
-            </div>
-            <div className="relative flex-none" style={{ width: "30%" }}>
-              <button
-                type="button"
-                onClick={() => setIsScanning((prev) => !prev)}
-                className={`w-full h-14 border rounded-md pl-5 pr-16 text-lg font-medium focus:ring-2 focus:ring-primary focus:border-primary transition-all shadow-sm flex items-center cursor-pointer active:scale-[0.98] ${
-                  isScanning
-                    ? "bg-primary/10 dark:bg-primary/20 border-primary/50 dark:border-primary/50"
-                    : "bg-white dark:bg-[#2d1e16] border-slate-200 dark:border-primary/20 hover:bg-slate-50 dark:hover:bg-primary/5"
-                }`}
-                title="Scan Barcode/QR Code"
-              >
-                <Barcode size={24} className="text-primary" />
-                <span className="ml-3 text-slate-400 dark:text-slate-500">
-                  {isScanning ? "Scanning..." : "Barcode..."}
-                </span>
-              </button>
-              <div className="absolute inset-y-0 right-5 flex items-center pointer-events-none">
-                <kbd className="px-2 py-1 bg-primary/10 dark:bg-primary/20 border border-primary/20 dark:border-primary/30 rounded text-xs font-bold text-primary">
-                  F9
-                </kbd>
-              </div>
-
-              {/* Scanner dropdown */}
-              {isScanning && (
-                <>
-                  {/* Click-away backdrop */}
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setIsScanning(false)}
-                  />
-                  <div
-                    className="absolute top-full left-0 mt-2 w-full z-50 rounded-md overflow-hidden border-2 border-primary/40 bg-black shadow-2xl shadow-primary/10"
-                    style={{ height: "220px" }}
-                  >
-                    <Scanner
-                      onScan={handleScan}
-                      onError={(error) => {
-                        console.error("Scanner Error:", error);
-                        toast.error("Could not access the camera for scanning.");
-                      }}
-                      components={{
-                        finder: true,
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setIsScanning(false)}
-                      className="absolute top-2 right-2 p-1.5 bg-black/50 text-white rounded-lg hover:bg-black/70 z-10 transition-colors"
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Cart Table Card */}
-          <CartTable />
-        </section>
-
-        {/* Right Side: Summary Sidebar */}
-        <SummarySidebar />
-
-        {/* Drodown Overlay injected here */}
-        <TerminalSearchOverlay
-          isOpen={isSearchOpen}
-          onClose={() => setIsSearchOpen(false)}
-          products={products}
-          onSelectProduct={handleSelectProduct}
-        />
-      </main>
-
-      {/* Bottom Action Bar */}
-      <ButtomAcionBar
-        shortcuts={[
-          { label: "Scan", key: "F9" },
-          { label: "Search", key: "F10" },
-          { label: "Cancel", key: "ESC" },
-        ]}
-        pathname={pathname}
-      />
-    </>
-  );
-}
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { format_money, plural } from "@/lib/format";
+import type { CustomerHit } from "@/app/api/customers/route";
+import { TerminalProvider, useTerminal } from "../_context/TerminalContext";
+import { find_by_sku, type TerminalProduct } from "../_lib/cart";
+import Cart from "./Cart";
+import Checkout from "./Checkout";
+import LeaveGuard from "./LeaveGuard";
+import ProductSearch from "./ProductSearch";
+import ScannerPanel from "./ScannerPanel";
 
 export default function TerminalWorkspace({
   products,
   customer,
-  exchangeRate,
+  exchange_rate,
 }: {
   products: TerminalProduct[];
-  customer: Customer | null;
-  exchangeRate: number | undefined;
+  /** Chosen beforehand, when the sale was started from a customer's page. */
+  customer: CustomerHit | null;
+  exchange_rate: number | undefined;
 }) {
   return (
     <TerminalProvider
-      initialProducts={products}
-      customer={customer}
-      exchangeRate={exchangeRate}
+      products={products}
+      initial_customer={customer}
+      exchange_rate={exchange_rate}
     >
-      <WorkspaceContent />
+      <Workspace />
     </TerminalProvider>
+  );
+}
+
+// Moving the focus to a text box on a phone opens the keyboard over the cart.
+function is_touch_screen() {
+  return window.matchMedia("(pointer: coarse)").matches;
+}
+
+function Workspace() {
+  const { products, lines, total, addProduct } = useTerminal();
+  const [scanning, setScanning] = useState(false);
+  const [at_checkout, setAtCheckout] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const checkout = useRef<HTMLElement>(null);
+  const units = lines.reduce((sum, line) => sum + line.quantity, 0);
+
+  useEffect(() => {
+    if (!is_touch_screen()) search.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const go_to_search = () => {
+      search.current?.focus();
+      search.current?.select();
+    };
+
+    const handle_key = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const dialog = target?.closest('[role="dialog"], [role="alertdialog"]');
+      // The calendar is a dialog too, but a small one that can just close.
+      if (dialog && !dialog.matches('[data-slot="popover-content"]')) return;
+
+      if (event.key === "F10") {
+        event.preventDefault();
+        go_to_search();
+      } else if (event.key === "F9") {
+        event.preventDefault();
+        if (!event.repeat) setScanning((on) => !on);
+      } else if (
+        // A barcode gun types wherever the focus happens to be, and its Enter
+        // would press the button that was clicked last. So typing outside a
+        // text box always lands in the search.
+        !dialog &&
+        event.key.length === 1 &&
+        event.key !== " " &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !target?.closest("input, textarea, select, [contenteditable]")
+      ) {
+        go_to_search();
+      }
+    };
+    window.addEventListener("keydown", handle_key);
+    return () => window.removeEventListener("keydown", handle_key);
+  }, []);
+
+  // On a small screen the checkout is below the cart. The bar at the bottom
+  // stands in for it until it has scrolled well into view.
+  useEffect(() => {
+    if (!checkout.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setAtCheckout(entry.isIntersecting),
+      { rootMargin: "0px 0px -40% 0px" },
+    );
+    observer.observe(checkout.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const back_to_search = () => {
+    if (!is_touch_screen()) search.current?.focus();
+  };
+
+  const handle_codes = (codes: string[]) => {
+    const product = codes
+      .map((code) => find_by_sku(products, code))
+      .find((match) => match !== undefined);
+
+    if (!product) {
+      toast.error(`No product has the code ${codes[0]}`, { id: "scan" });
+      return;
+    }
+    const reason = addProduct(product);
+    if (reason) {
+      toast.error(reason, { id: "scan" });
+    } else {
+      toast.success(`Added ${product.name}`, { id: "scan" });
+    }
+  };
+
+  return (
+    <>
+      <div
+        ref={page}
+        className="min-h-0 flex-1 scroll-smooth max-lg:overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[minmax(0,1fr)]"
+      >
+        <div className="flex min-w-0 flex-col gap-4 px-4 py-4 md:px-6 md:py-5 lg:min-h-0 lg:pl-8">
+          <div className="flex shrink-0 gap-2">
+            <ProductSearch inputRef={search} />
+            <Button
+              variant="outline"
+              size="xl"
+              className="px-4 text-sm aria-pressed:bg-muted"
+              aria-pressed={scanning}
+              onClick={() => setScanning(!scanning)}
+            >
+              <ScanBarcode aria-hidden />
+              Scan
+              <Kbd className="max-lg:hidden">F9</Kbd>
+            </Button>
+          </div>
+
+          {scanning && (
+            <ScannerPanel
+              onCodes={handle_codes}
+              onStop={() => setScanning(false)}
+            />
+          )}
+
+          <Cart onDone={back_to_search} />
+        </div>
+
+        <section
+          ref={checkout}
+          tabIndex={-1}
+          aria-label="Checkout"
+          className="flex min-w-0 flex-col border-border outline-none max-lg:border-t lg:min-h-0 lg:border-l"
+        >
+          <Checkout
+            onSold={() => {
+              page.current?.scrollTo({ top: 0 });
+              back_to_search();
+            }}
+          />
+        </section>
+      </div>
+
+      {lines.length > 0 && !at_checkout && (
+        <div className="flex shrink-0 items-center justify-between gap-4 border-t border-border bg-card px-4 py-3 md:px-6 lg:hidden">
+          <p className="min-w-0">
+            <span className="block truncate text-lg leading-tight font-medium tabular-nums">
+              {format_money(total)}
+            </span>
+            <span className="block text-xs text-faint">
+              {plural(units, "item")}
+            </span>
+          </p>
+          <Button
+            size="lg"
+            onClick={() => {
+              checkout.current?.scrollIntoView({ block: "start" });
+              checkout.current?.focus({ preventScroll: true });
+            }}
+          >
+            Go to checkout
+          </Button>
+        </div>
+      )}
+
+      <LeaveGuard units={units} />
+    </>
   );
 }

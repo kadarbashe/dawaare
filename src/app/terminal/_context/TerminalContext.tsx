@@ -1,210 +1,193 @@
 "use client";
 
-import React, {
+import {
   createContext,
   useContext,
   useState,
-  useMemo,
-  ReactNode,
-  useCallback,
+  useTransition,
+  type ReactNode,
+  type TransitionStartFunction,
 } from "react";
-import { authClient } from "@/lib/auth-client";
+import type { CustomerHit } from "@/app/api/customers/route";
+import { round_money, type PaymentMethodValue } from "@/lib/sale-rules";
+import {
+  build_lines,
+  cart_total,
+  type CartEntry,
+  type TerminalLine,
+  type TerminalProduct,
+} from "../_lib/cart";
 
-// Using a simplified type for Product to avoid complex Prisma imports in the context unless necessary
-export type TerminalProduct = {
-  id: string;
-  name: string;
-  sku: string;
-  price: number;
-  cost_price: number;
-  stock_qty: number;
-  image?: string | null;
-  category?: string;
-};
-
-export type Customer = {
-  id: string;
-  name: string;
-  phone: string;
-  email: string | null;
-  address: string | null;
-  notes: string | null;
-  created_at: Date;
-  updated_at: Date;
-};
-
-export type CartItem = {
-  product: TerminalProduct;
-  quantity: number;
-  subtotal: number;
-};
+export type PaymentMode = "full" | "credit";
 
 interface TerminalContextValue {
-  cartItems: CartItem[];
-  addToCart: (product: TerminalProduct) => void;
-  removeFromCart: (productId: string) => void;
-  updateQuantity: (productId: string, quantity: number) => void;
-  updatePrice: (productId: string, price: number) => void;
-  clearCart: () => void;
-  cartTotal: number;
-
-  selectedCustomer: Customer | null;
-  paymentMethod: string;
-  setPaymentMethod: (method: string) => void;
-
-  amountPaid: string;
-  setAmountPaid: (amount: string) => void;
-
   products: TerminalProduct[];
+  exchange_rate: number | undefined;
 
-  exchangeRate: number | undefined;
+  lines: TerminalLine[];
+  total: number;
+  /** A new object on every add, so the cart can bring that line into view. */
+  last_added: { id: string } | null;
+  /** Adds one. Returns why it couldn't, ready to show, or null when it did. */
+  addProduct: (product: TerminalProduct) => string | null;
+  setQuantity: (product_id: string, quantity: number) => void;
+  setPrice: (product_id: string, price: number) => void;
+  removeLine: (product_id: string) => void;
 
-  repaymentDate: Date | undefined;
-  setRepaymentDate: (date: Date | undefined) => void;
+  customer: CustomerHit | null;
+  chooseCustomer: (customer: CustomerHit | null) => void;
 
-  sellerId: string | null;
+  payment_method: PaymentMethodValue;
+  setPaymentMethod: (method: PaymentMethodValue) => void;
+  payment_mode: PaymentMode;
+  setPaymentMode: (mode: PaymentMode) => void;
+  /** Kept as typed. Only used when selling on credit. */
+  paid_now: string;
+  setPaidNow: (amount: string) => void;
+  repay_by: Date | null;
+  setRepayBy: (date: Date | null) => void;
+  /** Null while the note field is closed. */
+  note: string | null;
+  setNote: (note: string | null) => void;
+
+  /** True while a sale is on its way to the server. The cart is locked then. */
+  saving: boolean;
+  startSaving: TransitionStartFunction;
+  /** Empties the cart and puts customer and payment back to their defaults. */
+  resetSale: () => void;
 }
 
 const TerminalContext = createContext<TerminalContextValue | null>(null);
 
-const DEFAULT_PAYMENT_METHOD = "ZAAD";
+const DEFAULT_PAYMENT_METHOD: PaymentMethodValue = "ZAAD";
+const NOTHING_PAID = "0.00";
 
 export function TerminalProvider({
   children,
-  initialProducts,
-  customer,
-  exchangeRate,
+  products,
+  initial_customer,
+  exchange_rate,
 }: {
   children: ReactNode;
-  initialProducts: TerminalProduct[];
-  customer?: Customer | null;
-  exchangeRate: number | undefined;
+  products: TerminalProduct[];
+  initial_customer: CustomerHit | null;
+  exchange_rate: number | undefined;
 }) {
-  const [products] = useState<TerminalProduct[]>(initialProducts);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(
-    customer || null,
+  const [cart, setCart] = useState<CartEntry[]>([]);
+  const [last_added, setLastAdded] = useState<{ id: string } | null>(null);
+  const [customer, setCustomer] = useState<CustomerHit | null>(
+    initial_customer,
   );
-  const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
-  const [amountPaid, setAmountPaid] = useState("");
-  const [repaymentDate, setRepaymentDate] = useState<Date | undefined>(
-    undefined,
+  const [payment_method, setPaymentMethod] = useState<PaymentMethodValue>(
+    DEFAULT_PAYMENT_METHOD,
   );
+  const [payment_mode, setPaymentMode] = useState<PaymentMode>("full");
+  const [paid_now, setPaidNow] = useState(NOTHING_PAID);
+  const [repay_by, setRepayBy] = useState<Date | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [saving, startSaving] = useTransition();
 
-  const { data: session, isPending: sessionLoading } = authClient.useSession();
-  const user = session?.user;
-  let sellerId: string | null = null;
-  if (user && !sessionLoading) {
-    sellerId = user.id;
-  }
+  const lines = build_lines(cart, products);
+  const total = cart_total(lines);
 
-  const addToCart = useCallback((product: TerminalProduct) => {
-    setCartItems((prev) => {
-      const existing = prev.find(
-        (item: CartItem) => item.product.id === product.id,
-      );
-      if (existing) {
-        return prev.map((item: CartItem) =>
-          item.product.id === product.id
-            ? {
-                ...item,
-                quantity: item.quantity + 1,
-                subtotal: (item.quantity + 1) * item.product.price,
-              }
-            : item,
-        );
-      }
-      return [
-        ...prev,
-        {
-          product,
-          quantity: 1,
-          subtotal: product.price,
-        },
-      ];
-    });
-  }, []);
+  const addProduct = (product: TerminalProduct) => {
+    if (saving) return "Wait until this sale is saved, then add the next item.";
 
-  const removeFromCart = useCallback((productId: string) => {
-    setCartItems((prev) =>
-      prev.filter((item: CartItem) => item.product.id !== productId),
+    const stock = product.stock_qty;
+    if (stock <= 0) return `${product.name} is out of stock`;
+
+    const in_cart = cart.find((entry) => entry.product.id === product.id);
+    if (in_cart && in_cart.quantity >= stock) {
+      return `No more ${product.name} in stock. The cart already has ${
+        stock === 1 ? "the last one" : `all ${stock}`
+      }.`;
+    }
+
+    setCart((prev) =>
+      prev.some((entry) => entry.product.id === product.id)
+        ? prev.map((entry) =>
+            entry.product.id === product.id
+              ? { ...entry, quantity: Math.min(entry.quantity + 1, stock) }
+              : entry,
+          )
+        : [...prev, { product, quantity: 1, price: round_money(product.price) }],
     );
-  }, []);
+    setLastAdded({ id: product.id });
+    return null;
+  };
 
-  const updateQuantity = useCallback(
-    (productId: string, quantity: number) => {
-      if (quantity <= 0) {
-        removeFromCart(productId);
-        return;
-      }
-      setCartItems((prev) =>
-        prev.map((item: CartItem) =>
-          item.product.id === productId
-            ? {
-                ...item,
-                quantity,
-                subtotal: quantity * item.product.price,
-              }
-            : item,
-        ),
-      );
-    },
-    [removeFromCart],
-  );
-
-  function updatePrice(productId: string, price: number) {
-    setCartItems((prev) =>
-      prev.map((item: CartItem) =>
-        item.product.id === productId
-          ? {
-              ...item,
-              product: { ...item.product, price },
-              subtotal: item.quantity * price,
-            }
-          : item,
+  const update_entry = (product_id: string, change: Partial<CartEntry>) => {
+    setCart((prev) =>
+      prev.map((entry) =>
+        entry.product.id === product_id ? { ...entry, ...change } : entry,
       ),
     );
-  }
+  };
 
-  const clearCart = useCallback(() => {
-    setCartItems([]);
-    setSelectedCustomer(null);
-    // Must be one of the dropdown's values; the old lowercase "cash" matched
-    // nothing and made the next sale fail.
+  const setQuantity = (product_id: string, quantity: number) => {
+    const stock =
+      products.find((product) => product.id === product_id)?.stock_qty ?? 0;
+    update_entry(product_id, {
+      quantity: Math.max(1, Math.min(quantity, stock)),
+    });
+  };
+
+  const setPrice = (product_id: string, price: number) => {
+    update_entry(product_id, { price: round_money(price) });
+  };
+
+  const removeLine = (product_id: string) => {
+    setCart((prev) => prev.filter((entry) => entry.product.id !== product_id));
+  };
+
+  const chooseCustomer = (next: CustomerHit | null) => {
+    setCustomer(next);
+    // Only a known customer can owe money.
+    if (!next) setPaymentMode("full");
+    // Without this, reloading would bring back the customer from the link.
+    if (window.location.search) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  };
+
+  const resetSale = () => {
+    setCart([]);
+    chooseCustomer(null);
     setPaymentMethod(DEFAULT_PAYMENT_METHOD);
-    setAmountPaid("");
-    setRepaymentDate(undefined);
-  }, []);
-
-  const cartTotal = useMemo(() => {
-    return cartItems.reduce(
-      (total: number, item: CartItem) => total + item.subtotal,
-      0,
-    );
-  }, [cartItems]);
-
-  const value = {
-    cartItems,
-    addToCart,
-    removeFromCart,
-    updateQuantity,
-    clearCart,
-    cartTotal,
-    selectedCustomer,
-    paymentMethod,
-    setPaymentMethod,
-    amountPaid,
-    setAmountPaid,
-    products,
-    updatePrice,
-    exchangeRate,
-    repaymentDate,
-    setRepaymentDate,
-    sellerId,
+    setPaidNow(NOTHING_PAID);
+    setRepayBy(null);
+    setNote(null);
   };
 
   return (
-    <TerminalContext.Provider value={value}>
+    <TerminalContext.Provider
+      value={{
+        products,
+        exchange_rate,
+        lines,
+        total,
+        last_added,
+        addProduct,
+        setQuantity,
+        setPrice,
+        removeLine,
+        customer,
+        chooseCustomer,
+        payment_method,
+        setPaymentMethod,
+        payment_mode,
+        setPaymentMode,
+        paid_now,
+        setPaidNow,
+        repay_by,
+        setRepayBy,
+        note,
+        setNote,
+        saving,
+        startSaving,
+        resetSale,
+      }}
+    >
       {children}
     </TerminalContext.Provider>
   );
