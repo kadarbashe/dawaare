@@ -1,8 +1,8 @@
-import Sidebar from "@/components/Sidebar";
+import AppShell from "@/components/AppShell";
 
 export const metadata = {
-  title: "Dawaare - Terminal",
-  description: "Manage your sales",
+  title: "Terminal | Dawaare",
+  description: "Ring up a sale",
 };
 
 export default function TerminalLayout({
@@ -10,12 +10,5 @@ export default function TerminalLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar />
-      <div className="flex-1 flex flex-col overflow-hidden relative border-l border-slate-200 dark:border-primary/20 bg-background-light dark:bg-background-dark">
-        {children}
-      </div>
-    </div>
-  );
+  return <AppShell>{children}</AppShell>;
 }

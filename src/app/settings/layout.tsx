@@ -1,8 +1,8 @@
-import Sidebar from "@/components/Sidebar";
+import AppShell from "@/components/AppShell";
 
 export const metadata = {
-  title: "Dawaare - Settings",
-  description: "Manage your settings",
+  title: "Settings | Dawaare",
+  description: "Shop, profile and sellers",
 };
 
 export default function SettingsLayout({
@@ -10,12 +10,5 @@ export default function SettingsLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar />
-      <div className="flex-1 flex flex-col overflow-hidden relative border-l border-slate-200 dark:border-primary/20 bg-background-light dark:bg-background-dark">
-        {children}
-      </div>
-    </div>
-  );
+  return <AppShell>{children}</AppShell>;
 }

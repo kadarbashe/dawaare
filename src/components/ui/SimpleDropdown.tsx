@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
-import { ChevronDown } from "lucide-react";
+import React from "react";
+import { Select } from "radix-ui";
+import { Check, ChevronDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 export interface DropdownOption {
   label: string;
@@ -17,77 +19,93 @@ interface SimpleDropdownProps {
   className?: string;
   icon?: React.ReactNode;
   setCatId?: (val: string) => void;
+  id?: string;
+  /** Read out by screen readers. Skip it when a <label> points at `id`. */
+  label?: string;
+  disabled?: boolean;
+  invalid?: boolean;
 }
+
+// Radix keeps "" for "nothing chosen", so an option whose value is "" needs a
+// stand-in while it is inside the menu.
+const EMPTY = "__empty__";
 
 export default function SimpleDropdown({
   options,
   value,
   onChange,
-  placeholder = "Select...",
-  className = "",
+  placeholder = "Select",
+  className,
   icon,
   setCatId,
+  id,
+  label,
+  disabled,
+  invalid,
 }: SimpleDropdownProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const has_empty_option = options.some((option) => option.value === "");
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  const selected = options.find((option) => option.value === value);
 
-  const selectedOption = options.find((o) => o.value === value);
+  const handle_change = (next: string) => {
+    const picked = next === EMPTY ? "" : next;
+    onChange(picked);
+    setCatId?.(options.find((option) => option.value === picked)?.id ?? "");
+  };
 
   return (
-    <div className={`relative `} ref={ref}>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`w-full flex items-center justify-between bg-white dark:bg-primary/5 border border-slate-300 dark:border-primary/20 rounded-md px-4 py-2.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all ${className}`}
+    <Select.Root
+      value={value === "" && has_empty_option ? EMPTY : value}
+      onValueChange={handle_change}
+      disabled={disabled}
+    >
+      <Select.Trigger
+        id={id}
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        className={cn(
+          "flex h-9 w-full items-center gap-2 rounded-lg border border-input bg-card px-3 text-left text-sm transition-colors duration-150 ease-soft hover:border-foreground/30 disabled:opacity-50 aria-invalid:border-danger data-[placeholder]:text-faint",
+          className,
+        )}
       >
-        <div className="flex items-center gap-3">
-          {icon && <span className="text-primary">{icon}</span>}
-          <span
-            className={
-              selectedOption
-                ? "text-slate-900 dark:text-slate-100"
-                : "text-slate-400 dark:text-slate-500"
-            }
-          >
-            {selectedOption ? selectedOption.label : placeholder}
-          </span>
-        </div>
-        <ChevronDown size={20} className="ml-4 text-slate-400" />
-      </button>
+        {icon && (
+          <span className="flex shrink-0 text-faint [&_svg]:size-4">{icon}</span>
+        )}
+        <span className="min-w-0 flex-1 truncate">
+          {/* Named here because Radix only learns an item's text once the menu
+              has been opened. Never undefined, or Radix would write its own
+              copy into the same place. */}
+          <Select.Value placeholder={placeholder}>
+            {selected?.label ?? ""}
+          </Select.Value>
+        </span>
+        <Select.Icon className="shrink-0 text-faint">
+          <ChevronDown className="size-4" />
+        </Select.Icon>
+      </Select.Trigger>
 
-      {isOpen && (
-        <div className="absolute top-full left-0 mt-2 w-full bg-white dark:bg-background-dark border border-slate-200 dark:border-primary/20 rounded-lg shadow-xl overflow-hidden z-100">
-          <div className="py-1 max-h-60 overflow-y-auto custom-scrollbar">
+      <Select.Portal>
+        <Select.Content
+          position="popper"
+          sideOffset={4}
+          className="z-60 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-hidden rounded-xl border border-border bg-popover shadow-panel duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1"
+        >
+          <Select.Viewport className="max-h-72 p-1">
             {options.map((option) => (
-              <div
+              <Select.Item
                 key={option.value}
-                onClick={() => {
-                  onChange(option.value);
-                  setCatId?.(option?.id || "");
-                  setIsOpen(false);
-                }}
-                className={`px-4 py-2 text-sm cursor-pointer transition-colors ${
-                  selectedOption?.value === option.value
-                    ? "text-slate-900 dark:text-white hover:bg-primary/10 hover:text-primary font-medium"
-                    : "text-slate-600 dark:text-slate-400 hover:bg-primary/10 hover:text-primary"
-                }`}
+                value={option.value === "" ? EMPTY : option.value}
+                className="flex h-9 cursor-pointer items-center justify-between gap-4 rounded-lg px-2.5 text-sm outline-none select-none data-[highlighted]:bg-muted"
               >
-                {option.label}
-              </div>
+                <Select.ItemText>{option.label}</Select.ItemText>
+                <Select.ItemIndicator>
+                  <Check className="size-4 text-primary-text" />
+                </Select.ItemIndicator>
+              </Select.Item>
             ))}
-          </div>
-        </div>
-      )}
-    </div>
+          </Select.Viewport>
+        </Select.Content>
+      </Select.Portal>
+    </Select.Root>
   );
 }

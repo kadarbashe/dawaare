@@ -1,24 +1,24 @@
 "use client";
 
-import DialogModel from "@/components/DialogModel";
-import { AlertCircle } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { AlertDialog } from "radix-ui";
+import { Button } from "@/components/ui/button";
+import { useReturnFocus } from "@/lib/use-return-focus";
 
 interface AlertWindowProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: () => void;
   title: string;
-  description: string;
+  /** Say what happens next, and whether it can be undone. */
+  description: React.ReactNode;
   confirmText?: string;
   cancelText?: string;
   variant?: "danger" | "warning" | "info";
+  /** Keeps the dialog open with a spinner while the action runs. */
+  pending?: boolean;
 }
 
-/**
- * Reusable Alert Window Component
- * Following the "Component Swap" rule: Encapsulating the alert design inside the existing DialogModel.
- */
+/** Asks before something that can't easily be undone. */
 export default function AlertWindow({
   isOpen,
   onClose,
@@ -28,57 +28,48 @@ export default function AlertWindow({
   confirmText = "Delete",
   cancelText = "Cancel",
   variant = "danger",
+  pending = false,
 }: AlertWindowProps) {
+  const { remember, give_back } = useReturnFocus();
+
   return (
-    <DialogModel
-      isOpen={isOpen}
-      onClose={onClose}
-      title={""} // We use custom header styling to match the design
-      max_width="max-w-md"
+    <AlertDialog.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
     >
-      <div className="flex flex-col items-center text-center p-4">
-        {/* Warning Icon Container */}
-        <div className="mb-6 flex items-center justify-center">
-          <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-            <AlertCircle className="text-primary size-9" />
-          </div>
-        </div>
-
-        {/* Content Section */}
-        <div className="space-y-3 mb-8 w-full">
-          <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight uppercase">
-            {title}
-          </h2>
-          <p className="text-sm md:text-base text-slate-500 dark:text-slate-400 leading-relaxed px-4">
-            {description}
-          </p>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-col sm:flex-row-reverse gap-3 w-full">
-          <button
-            onClick={(e) => {
-              e.preventDefault();
-              onConfirm();
-            }}
-            className={cn(
-              "flex-1 bg-primary text-white font-bold py-3 px-6 rounded-md shadow-[0_0_15px_rgba(236,91,19,0.3)] hover:brightness-110 active:scale-95 transition-all uppercase tracking-widest text-xs cursor-pointer",
-              variant === "danger" && "bg-primary shadow-primary/30",
-            )}
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-60 grid place-items-center bg-overlay p-4 duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0">
+          <AlertDialog.Content
+            onOpenAutoFocus={remember}
+            onCloseAutoFocus={give_back}
+            className="w-full max-w-md rounded-2xl border border-border bg-popover p-5 shadow-panel duration-200 ease-soft focus-visible:outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2"
           >
-            {confirmText}
-          </button>
-          <button
-            onClick={onClose}
-            className="flex-1 bg-transparent text-slate-500 font-bold py-3 px-6 rounded-md border border-slate-200 dark:border-stone-800 hover:bg-slate-100 dark:hover:bg-stone-800/50 hover:text-slate-900 dark:hover:text-slate-100 transition-all active:scale-95 uppercase tracking-widest text-xs cursor-pointer"
-          >
-            {cancelText}
-          </button>
-        </div>
+            <AlertDialog.Title className="text-base font-medium text-balance">
+              {title}
+            </AlertDialog.Title>
+            <AlertDialog.Description className="mt-1 text-pretty text-muted-foreground">
+              {description}
+            </AlertDialog.Description>
 
-        {/* Decorative Glow Element */}
-        <div className="absolute -bottom-1 -left-1 -right-1 h-2 bg-linear-to-r from-transparent via-primary/20 to-transparent blur-md"></div>
-      </div>
-    </DialogModel>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <AlertDialog.Cancel asChild>
+                <Button variant="outline" disabled={pending}>
+                  {cancelText}
+                </Button>
+              </AlertDialog.Cancel>
+              <Button
+                variant={variant === "danger" ? "danger" : "default"}
+                pending={pending}
+                onClick={onConfirm}
+              >
+                {confirmText}
+              </Button>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Overlay>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   );
 }

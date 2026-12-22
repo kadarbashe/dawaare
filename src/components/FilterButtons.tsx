@@ -1,41 +1,38 @@
 "use client";
 
+import { useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Segmented } from "./ui/segmented";
 
+const periods = [
+  { value: "daily", label: "Today" },
+  { value: "weekly", label: "7 days" },
+  { value: "monthly", label: "30 days" },
+  { value: "all", label: "All time" },
+];
+
+/** Sets the period for the whole page, kept in the address bar. */
 export default function FilterButtons() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const currentFilter = searchParams.get("filter") || "daily";
+  const search_params = useSearchParams();
+  const [pending, startTransition] = useTransition();
+  const current = search_params.get("filter") ?? "daily";
 
-  const setFilter = (filter: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("filter", filter);
-    router.push(`?${params.toString()}`);
+  const set_period = (period: string) => {
+    const params = new URLSearchParams(search_params.toString());
+    params.set("filter", period);
+    startTransition(() => {
+      router.push(`?${params.toString()}`, { scroll: false });
+    });
   };
 
-  const getBtnClass = (active: boolean) =>
-    `px-5 py-2 text-[11px] font-black uppercase tracking-widest cursor-pointer ${
-      active
-        ? "bg-primary text-white rounded-md shadow-lg active:scale-95 transition-all"
-        : "text-stone-400 hover:text-primary transition-colors duration-200"
-    }`;
-
   return (
-    <div className="flex flex-col gap-3 mb-8">
-      <div className="flex items-center bg-white/5 rounded-md p-1 border border-white/10 backdrop-blur-sm w-fit">
-        <button onClick={() => setFilter("all")} className={getBtnClass(currentFilter === "all")}>
-          All Time
-        </button>
-        <button onClick={() => setFilter("weekly")} className={getBtnClass(currentFilter === "weekly")}>
-          Weekly
-        </button>
-        <button onClick={() => setFilter("monthly")} className={getBtnClass(currentFilter === "monthly")}>
-          Monthly
-        </button>
-        <button onClick={() => setFilter("daily")} className={getBtnClass(currentFilter === "daily")}>
-          Daily
-        </button>
-      </div>
-    </div>
+    <Segmented
+      label="Period"
+      options={periods}
+      value={current}
+      onChange={set_period}
+      className={pending ? "opacity-60" : undefined}
+    />
   );
 }

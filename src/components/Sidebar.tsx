@@ -1,140 +1,117 @@
 "use client";
 
-import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Store,
-  Terminal,
+  ChartNoAxesColumn,
   Package,
-  BarChart3,
+  ReceiptText,
+  ScanBarcode,
+  Search,
   Settings,
+  Store,
   Users,
-  DollarSign,
-  User,
-  LogOut,
+  type LucideIcon,
 } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
-import { User as AuthUser } from "@/lib/auth";
+import { cn } from "@/lib/utils";
+import UserMenu from "./UserMenu";
+import { useShell } from "./shell-context";
+import { Kbd } from "./ui/kbd";
 
-const nav_items = [
-  { href: "/dashboard", label: "Dashboard", icon: BarChart3 },
-  { href: "/terminal", label: "Terminal", icon: Terminal },
+type NavItem = { href: string; label: string; icon: LucideIcon };
+
+const nav_items: NavItem[] = [
+  { href: "/dashboard", label: "Dashboard", icon: ChartNoAxesColumn },
+  { href: "/terminal", label: "Terminal", icon: ScanBarcode },
   { href: "/inventory", label: "Inventory", icon: Package },
-  { href: "/sales", label: "Sales", icon: DollarSign },
+  { href: "/sales", label: "Sales", icon: ReceiptText },
   { href: "/customers", label: "Customers", icon: Users },
 ];
 
-const handleLogout = async () => {
-  await authClient.signOut();
+const settings_item: NavItem = {
+  href: "/settings",
+  label: "Settings",
+  icon: Settings,
 };
 
-const bottom_nav_items = [
-  { href: "/settings", label: "Settings", icon: Settings, onClick: () => {} },
-  { href: "/login", label: "Logout", icon: LogOut, onClick: handleLogout },
-];
-
-export default function Sidebar() {
-  const pathname = usePathname();
-  const { data: session } = authClient.useSession();
-  const user = session?.user as AuthUser;
-
-  const get_link_class = (href: string) => {
-    const is_active = pathname === href || pathname.startsWith(href + "/");
-    if (is_active) {
-      return "flex items-center gap-3 px-3 py-2.5 bg-primary/10 text-primary rounded-md transition-all font-bold group border border-primary/20 cursor-pointer";
-    }
-    return "flex items-center gap-3 px-3 py-2.5 text-slate-500 dark:text-slate-400 hover:text-primary dark:hover:text-primary hover:bg-slate-50 dark:hover:bg-primary/5 rounded-md transition-all font-semibold group cursor-pointer";
-  };
-
-  const get_icon_class = (href: string) => {
-    const is_active = pathname === href || pathname.startsWith(href + "/");
-    return is_active ? "" : "group-hover:scale-110 transition-transform";
-  };
+function NavLink({
+  item,
+  pathname,
+  onNavigate,
+}: {
+  item: NavItem;
+  pathname: string;
+  onNavigate?: () => void;
+}) {
+  const Icon = item.icon;
+  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
 
   return (
-    <aside className="w-64 shrink-0 border-r border-slate-200 dark:border-primary/20 bg-white dark:bg-background-dark flex flex-col z-50">
-      <div className="p-6 flex items-center gap-3 text-primary">
-        <Store className="text-primary" size={24} />
-        <h2 className="text-slate-900 dark:text-slate-100 text-xl font-bold tracking-tight shrink-0">
-          <span className="text-primary font-black">Dawaare</span>
-        </h2>
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-150 ease-soft max-lg:h-11",
+        active
+          ? "bg-primary/9 font-medium text-primary-text dark:bg-primary/14"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
+    >
+      <Icon className="size-4.5 shrink-0" aria-hidden />
+      {item.label}
+    </Link>
+  );
+}
+
+/** The menu. `onNavigate` lets the mobile drawer close itself. */
+export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const pathname = usePathname();
+  const { open_search } = useShell();
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-14 shrink-0 items-center gap-2.5 px-5">
+        <Store className="size-5 text-primary" aria-hidden />
+        <span className="text-base font-semibold tracking-tight">Dawaare</span>
       </div>
 
-      <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto">
-        {nav_items.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={get_link_class(item.href)}
-            >
-              <Icon size={20} className={get_icon_class(item.href)} />
-              {item.label}
-            </Link>
-          );
-        })}
+      <div className="px-3 pt-1 pb-4">
+        <button
+          type="button"
+          onClick={open_search}
+          className="flex h-9 w-full items-center gap-2.5 rounded-lg border border-input px-2.5 text-sm text-faint transition-colors duration-150 ease-soft hover:bg-muted max-lg:h-11"
+        >
+          <Search className="size-4 shrink-0" aria-hidden />
+          <span className="flex-1 text-left">Search</span>
+          <Kbd className="max-lg:hidden">Ctrl K</Kbd>
+        </button>
+      </div>
 
-        <div className="pt-4 mt-4 border-t border-slate-100 dark:border-primary/10">
-          {bottom_nav_items.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={get_link_class(item.href)}
-                onClick={item.onClick}
-              >
-                <Icon size={20} className={get_icon_class(item.href)} />
-                {item.label}
-              </Link>
-            );
-          })}
+      <nav
+        aria-label="Main"
+        className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3"
+      >
+        {nav_items.map((item) => (
+          <NavLink
+            key={item.href}
+            item={item}
+            pathname={pathname}
+            onNavigate={onNavigate}
+          />
+        ))}
+        <div className="mt-auto pt-4">
+          <NavLink
+            item={settings_item}
+            pathname={pathname}
+            onNavigate={onNavigate}
+          />
         </div>
       </nav>
 
-      <div className="relative p-4">
-        <div className="flex items-center gap-3 p-2 bg-slate-50 dark:bg-primary/5 rounded-md border border-transparent dark:border-primary/10">
-          <div
-            className="bg-center bg-no-repeat aspect-square bg-cover rounded-lg size-10 border border-primary/40 bg-slate-200 dark:bg-slate-800"
-            data-alt="User profile avatar portrait"
-            style={
-              user?.image
-                ? {
-                    backgroundImage: `url(${user.image})`,
-                  }
-                : undefined
-            }
-          >
-            {user?.image === null && (
-              <div
-                className="bg-center bg-no-repeat aspect-square bg-cover rounded-lg size-10 border border-primary/40 flex items-center justify-center"
-                data-alt="User profile avatar portrait"
-              >
-                <User size={20} className={"text-primary"} />
-              </div>
-            )}
-          </div>
-          <div className="flex-1 overflow-hidden">
-            {user ? (
-              <>
-                <p className="text-sm font-bold leading-none truncate">
-                  {user.name}
-                </p>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 uppercase font-bold tracking-wider">
-                  {user.role === "ADMIN" ? "Admin Mode" : "Seller Mode"}
-                </p>
-              </>
-            ) : (
-              <div className="animate-pulse space-y-2">
-                <div className="h-3 bg-slate-200 dark:bg-slate-700 rounded w-3/4"></div>
-                <div className="h-2 bg-slate-200 dark:bg-slate-700 rounded w-1/2"></div>
-              </div>
-            )}
-          </div>
-        </div>
+      <div className="mt-3 border-t border-border p-3">
+        <UserMenu />
       </div>
-    </aside>
+    </div>
   );
 }

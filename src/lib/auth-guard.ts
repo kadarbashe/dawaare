@@ -19,3 +19,12 @@ export async function requireAdmin() {
   }
   return session;
 }
+
+/**
+ * For pages, to decide whether to show admin-only controls. The server actions
+ * behind those controls still check the role themselves.
+ */
+export async function is_admin() {
+  const session = await auth.api.getSession({ headers: await headers() });
+  return (session?.user as User | undefined)?.role === "ADMIN";
+}
