@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { requireSession, AuthError } from "@/lib/auth-guard";
+import type { Customer } from "@/utils/types";
 import {
   is_payment_method,
   round_money,
@@ -15,10 +16,23 @@ interface ActionResult {
   error?: string;
 }
 
+interface CreateCustomerResult extends ActionResult {
+  /** The saved customer, so the terminal can put them on the sale at once. */
+  customer?: Customer;
+}
+
+// Balances show on the customer pages, the sales list and the dashboard, so
+// every change to them clears all three.
+function refresh_balances() {
+  revalidatePath("/customers", "layout");
+  revalidatePath("/sales");
+  revalidatePath("/dashboard");
+}
+
 export async function createCustomer(
-  _prev: ActionResult | null,
+  _prev: CreateCustomerResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<CreateCustomerResult> {
   const name = formData.get("name") as string;
   const phone = formData.get("phone") as string;
   const email = formData.get("email") as string | null;
@@ -28,7 +42,7 @@ export async function createCustomer(
   if (!name || !phone) {
     return {
       success: false,
-      error: "Please fill in all required fields (Name and Phone).",
+      error: "Enter a name and a phone number.",
     };
   }
 
@@ -47,7 +61,7 @@ export async function createCustomer(
       };
     }
 
-    await prisma.customer.create({
+    const customer = await prisma.customer.create({
       data: {
         name,
         phone,
@@ -57,8 +71,8 @@ export async function createCustomer(
       },
     });
 
-    revalidatePath("/customers");
-    return { success: true };
+    revalidatePath("/customers", "layout");
+    return { success: true, customer };
   } catch (error) {
     if (error instanceof AuthError) {
       return { success: false, error: error.message };
@@ -67,7 +81,7 @@ export async function createCustomer(
 
     return {
       success: false,
-      error: "Failed to save customer. Please try again.",
+      error: "The customer couldn't be saved. Check the connection and try again.",
     };
   }
 }
@@ -81,17 +95,17 @@ export async function repayDebt(
   const paymentMethod = formData.get("paymentMethod") as string;
 
   if (!saleId || !paymentAmountStr || !paymentMethod) {
-    return { success: false, error: "Missing required fields." };
+    return { success: false, error: "Enter an amount and choose how it was paid." };
   }
 
   const paymentAmount = round_money(Number(paymentAmountStr));
 
   if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
-    return { success: false, error: "Invalid payment amount." };
+    return { success: false, error: "Enter an amount above zero." };
   }
 
   if (!is_payment_method(paymentMethod)) {
-    return { success: false, error: "Invalid payment method." };
+    return { success: false, error: "Choose Zaad, eDahab or cash." };
   }
 
   try {
@@ -114,7 +128,9 @@ export async function repayDebt(
           select: { id: true },
         });
         throw new RuleError(
-          exists ? "Payment amount exceeds remaining debt." : "Sale not found.",
+          exists
+            ? "That is more than what is left to pay."
+            : "This sale isn't here any more. It may have been voided.",
         );
       }
 
@@ -143,7 +159,7 @@ export async function repayDebt(
       });
     });
 
-    revalidatePath("/customers");
+    refresh_balances();
 
     return { success: true };
   } catch (error) {
@@ -154,7 +170,7 @@ export async function repayDebt(
 
     return {
       success: false,
-      error: "Failed to process payment. Please try again.",
+      error: "The payment couldn't be saved. Check the connection and try again.",
     };
   }
 }
