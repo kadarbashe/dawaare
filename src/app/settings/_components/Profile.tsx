@@ -1,386 +1,372 @@
 "use client";
 
+import { useRef, useState, useTransition } from "react";
+import toast from "react-hot-toast";
 import {
-  ChangeEvent,
-  useActionState,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+  discard_photo,
+  PHOTO_ACCEPT,
+  PHOTO_HINT,
+  photo_problem,
+  upload_photo,
+  UPLOAD_FAILED,
+} from "@/app/inventory/photo";
+import { NO_ANSWER, try_action } from "@/app/inventory/try-action";
+import PhoneInput from "@/components/PhoneInput";
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Field, FormError } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import {
-  updateProfile,
   updatePassword,
+  updateProfile,
   updateProfilePicture,
 } from "../actions";
-import { toast } from "react-hot-toast";
-import { Loader2, CircleAlert, ShieldCheck } from "lucide-react";
-import { uploadImage } from "@/lib/upload";
-import Image from "next/image";
-import { User as AuthUser } from "@/lib/auth";
-import PhoneInput from "@/components/PhoneInput";
 
-export default function Profile() {
-  const { data: session, isPending: sessionLoading } = authClient.useSession();
-  const user = session?.user as AuthUser;
+type ProfileUser = {
+  name: string;
+  email: string;
+  number: string;
+  image: string;
+  role: string;
+};
 
-  const [profileState, profileAction, profilePending] = useActionState(
-    updateProfile,
-    null,
+/** What somebody can change about their own account. */
+export default function Profile({ user }: { user: ProfileUser }) {
+  return (
+    <>
+      <Details user={user} />
+      <Password />
+    </>
   );
-  const [passwordState, passwordAction, passwordPending] = useActionState(
-    updatePassword,
-    null,
-  );
+}
 
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [avatar, setAvatar] = useState({
-    url: "",
-    id: "",
-  });
-  const fileInputRef = useRef<HTMLInputElement>(null);
+function split_name(name: string) {
+  const [first = "", ...rest] = name.trim().split(/\s+/);
+  return { first, last: rest.join(" ") };
+}
 
-  // Split name using array methods
-  useEffect(() => {
-    if (user?.name) {
-      const nameParts = user.name.trim().split(" ");
-      setFirstName(nameParts[0] || "");
-      setLastName(nameParts.slice(1).join(" "));
-    }
-    if (user?.image) {
-      setAvatar({
-        url: user.image,
-        id: user.image_id,
-      });
-    }
-    if (user?.number) {
-      if (user.number.startsWith("+252 ")) {
-        setPhoneNumber(user.number.replace("+252 ", ""));
+function Details({ user }: { user: ProfileUser }) {
+  // The menu shows the same name and photo from its own copy of the session.
+  const { refetch } = authClient.useSession();
+  const saved = {
+    ...split_name(user.name),
+    phone: user.number.replace(/^\+252\s*/, ""),
+  };
+  const [first, setFirst] = useState(saved.first);
+  const [last, setLast] = useState(saved.last);
+  const [phone, setPhone] = useState(saved.phone);
+  const [error, setError] = useState<string>();
+  const [saving, startSaving] = useTransition();
+
+  const changed =
+    first.trim() !== saved.first ||
+    last.trim() !== saved.last ||
+    phone.trim() !== saved.phone;
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving || !changed) return;
+
+    const form_data = new FormData(event.currentTarget);
+    // The phone box always sends its country code, even with no number.
+    if (phone.trim() === "") form_data.set("number", "");
+
+    setError(undefined);
+    startSaving(async () => {
+      const result = await try_action(updateProfile(null, form_data));
+      if (result?.status === "success") {
+        toast.success(result.message);
+        refetch();
       } else {
-        setPhoneNumber(user.number);
+        setError(result?.message ?? NO_ANSWER);
       }
-    }
-  }, [user]);
-
-  useEffect(() => {
-    if (profileState?.status === "success") {
-      toast.success("Profile updated successfully");
-    } else if (profileState?.status === "error") {
-      toast.error(profileState.message);
-    }
-  }, [profileState]);
-
-  useEffect(() => {
-    if (passwordState?.status === "success") {
-      toast.success("Password changed successfully");
-    } else if (passwordState?.status === "error") {
-      toast.error(passwordState.message);
-    }
-  }, [passwordState]);
-
-  const handleAvatarSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploadingAvatar(true);
-    try {
-      const { url, publicId } = await uploadImage(file);
-      setAvatar({
-        url,
-        id: publicId,
-      });
-      const res = await updateProfilePicture(url, publicId);
-      if (res.status === "success") {
-        toast.success("Avatar uploaded successfully");
-      } else {
-        toast.error(res.message);
-      }
-    } catch (error: unknown) {
-      if (error instanceof Error) {
-        toast.error(error.message);
-      } else {
-        toast.error("Failed to upload avatar");
-      }
-    } finally {
-      setUploadingAvatar(false);
-    }
+    });
   };
 
-  if (sessionLoading || !user) {
-    return (
-      <div className="flex items-center justify-center p-12">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
-  }
+  return (
+    <Card>
+      <CardHeader
+        title="Your details"
+        note={user.role === "ADMIN" ? "Admin" : "Seller"}
+      />
+
+      <ProfilePhoto user={user} onSaved={() => refetch()} />
+
+      <form
+        onSubmit={submit}
+        className="flex flex-col gap-4 border-t border-border p-5"
+      >
+        <FormError>{error}</FormError>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="First name" htmlFor="profile-first-name">
+            <Input
+              id="profile-first-name"
+              name="firstName"
+              autoComplete="given-name"
+              value={first}
+              onChange={(event) => setFirst(event.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Last name" htmlFor="profile-last-name">
+            <Input
+              id="profile-last-name"
+              name="lastName"
+              autoComplete="family-name"
+              value={last}
+              onChange={(event) => setLast(event.target.value)}
+            />
+          </Field>
+          <Field label="Phone" htmlFor="profile-phone">
+            <PhoneInput
+              id="profile-phone"
+              name="number"
+              value={phone}
+              onChange={setPhone}
+            />
+          </Field>
+          <Field
+            label="Email"
+            htmlFor="profile-email"
+            hint="You sign in with this. It can't be changed here."
+          >
+            <Input
+              id="profile-email"
+              type="email"
+              value={user.email}
+              readOnly
+              className="bg-muted text-muted-foreground"
+            />
+          </Field>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" pending={saving} disabled={!changed}>
+            Save details
+          </Button>
+          {!changed && !saving && (
+            <p className="text-faint">Nothing has changed</p>
+          )}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Saved as soon as a photo is chosen, apart from the rest of the details. */
+function ProfilePhoto({
+  user,
+  onSaved,
+}: {
+  user: ProfileUser;
+  onSaved: () => void;
+}) {
+  const [error, setError] = useState<string>();
+  const [pending, startTransition] = useTransition();
+  const file_input = useRef<HTMLInputElement>(null);
+
+  const choose_photo = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Lets the same file be chosen again after a failed upload.
+    event.target.value = "";
+    if (!file) return;
+
+    const problem = photo_problem(file);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+
+    setError(undefined);
+    startTransition(async () => {
+      const uploaded = await upload_photo(file);
+      if (!uploaded) {
+        setError(UPLOAD_FAILED);
+        return;
+      }
+      const result = await try_action(
+        updateProfilePicture(uploaded.url, uploaded.publicId),
+      );
+      if (result?.status === "success") {
+        toast.success(result.message);
+        onSaved();
+      } else {
+        discard_photo(uploaded.publicId);
+        setError(result?.message ?? NO_ANSWER);
+      }
+    });
+  };
+
+  const remove_photo = () => {
+    setError(undefined);
+    startTransition(async () => {
+      const result = await try_action(updateProfilePicture("", ""));
+      if (result?.status === "success") {
+        toast.success(result.message);
+        onSaved();
+      } else {
+        setError(result?.message ?? NO_ANSWER);
+      }
+    });
+  };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      {/* Personal Information Section */}
-      <section className="bg-white dark:bg-background-dark/50 rounded-md border border-slate-200 dark:border-primary/10 p-8 shadow-sm">
-        <form action={profileAction}>
-          {/* Hidden field for the image URL */}
-          <input type="hidden" name="image" value={avatar.url} />
-
-          <div className="flex flex-col md:flex-row gap-10">
-            {/* Avatar Upload */}
-            <div className="flex flex-col items-center gap-4">
-              <div className="w-24 h-24 rounded-full bg-slate-100 dark:bg-slate-800/50 border-2 border-dashed border-slate-300 dark:border-primary/30 flex items-center justify-center overflow-hidden relative">
-                {avatar.url ? (
-                  <Image
-                    alt="Profile Avatar"
-                    className="w-full h-full object-cover"
-                    src={avatar.url}
-                    width={96}
-                    height={96}
-                  />
-                ) : (
-                  <span className="text-3xl text-slate-400 font-bold">
-                    {firstName?.[0]?.toUpperCase()}
-                  </span>
-                )}
-                {uploadingAvatar && (
-                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                    <Loader2 className="w-6 h-6 animate-spin text-white" />
-                  </div>
-                )}
-              </div>
-              <div className="flex flex-col items-center gap-2">
-                <input
-                  type="file"
-                  accept="image/*"
-                  ref={fileInputRef}
-                  className="hidden"
-                  onChange={handleAvatarSelect}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadingAvatar}
-                  className="px-4 py-1.5 border border-primary text-primary text-xs font-bold uppercase tracking-widest rounded-md hover:bg-primary/5 transition-colors disabled:opacity-50"
-                >
-                  Change Avatar
-                </button>
-                {avatar.url && (
-                  <button
-                    type="button"
-                    onClick={() => setAvatar({ url: "", id: "" })}
-                    className="text-xs text-slate-500 dark:text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Personal Info Grid */}
-            <div className="flex-1">
-              <h2 className="text-xs font-black uppercase tracking-[0.2em] text-primary mb-6">
-                Personal Details
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label
-                    htmlFor="profile-first-name"
-                    className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                  >
-                    First Name
-                  </label>
-                  <input
-                    id="profile-first-name"
-                    name="firstName"
-                    value={firstName}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setFirstName(e.target.value)
-                    }
-                    className="w-full bg-white dark:bg-primary/5 border border-slate-300 dark:border-primary/20 rounded-md px-4 py-2.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all shadow-sm"
-                    type="text"
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label
-                    htmlFor="profile-last-name"
-                    className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                  >
-                    Last Name
-                  </label>
-                  <input
-                    id="profile-last-name"
-                    name="lastName"
-                    value={lastName}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setLastName(e.target.value)
-                    }
-                    className="w-full bg-white dark:bg-primary/5 border border-slate-300 dark:border-primary/20 rounded-md px-4 py-2.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all shadow-sm"
-                    type="text"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label
-                    htmlFor="profile-email"
-                    className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                  >
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="profile-email"
-                      name="email"
-                      defaultValue={user.email}
-                      className="w-full bg-slate-100/50 dark:bg-slate-900/20 border border-slate-200 dark:border-primary/10 rounded-md px-4 py-2.5 text-slate-500 dark:text-slate-400 cursor-not-allowed pr-24 outline-none"
-                      type="email"
-                      readOnly
-                      title="Email cannot be changed directly"
-                    />
-                    {user.emailVerified ? (
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-tighter">
-                        Verified
-                      </span>
-                    ) : (
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-tighter">
-                        Unverified
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <label
-                    htmlFor="profile-phone"
-                    className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                  >
-                    Phone Number
-                  </label>
-                  <PhoneInput
-                    id="profile-phone"
-                    name="number"
-                    value={phoneNumber}
-                    onChange={setPhoneNumber}
-                  />
-                </div>
-                <div className="space-y-2 md:col-span-2">
-                  <label
-                    htmlFor="profile-role"
-                    className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                  >
-                    Role/Position
-                  </label>
-                  <input
-                    id="profile-role"
-                    className="w-full bg-slate-100/50 dark:bg-slate-900/20 border border-slate-200/50 dark:border-primary/5 rounded-md px-4 py-2.5 text-slate-500 dark:text-slate-400 cursor-not-allowed italic capitalize outline-none"
-                    readOnly
-                    type="text"
-                    value={
-                      user.role?.includes("ADMIN") || user.role === "ADMIN"
-                        ? "Shop Manager (Admin)"
-                        : "Shop Assistant (Seller)"
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end mt-8">
-                <button
-                  type="submit"
-                  disabled={profilePending || uploadingAvatar}
-                  className="bg-primary hover:bg-primary/90 text-white px-8 py-3 rounded-md text-sm font-black uppercase tracking-widest shadow-lg shadow-primary/20 transition-all active:scale-95 disabled:opacity-70 flex items-center gap-2"
-                >
-                  {profilePending && (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  )}
-                  Save Profile
-                </button>
-              </div>
-            </div>
-          </div>
-        </form>
-      </section>
-
-      {/* Password & Security Section */}
-      <section className="bg-white dark:bg-background-dark/50 rounded-md border border-slate-200 dark:border-primary/10 p-8 shadow-sm">
-        <form action={passwordAction}>
-          <div className="flex items-center gap-3 mb-8">
-            <ShieldCheck className="text-primary w-5 h-5" />
-            <h2 className="text-xs font-black uppercase tracking-[0.2em] text-primary">
-              Password & Security
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="space-y-2">
-              <label
-                htmlFor="current-password"
-                className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-              >
-                Current Password
-              </label>
-              <input
-                id="current-password"
-                name="currentPassword"
-                className="w-full bg-white dark:bg-primary/5 border border-slate-300 dark:border-primary/20 rounded-md px-4 py-2.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all shadow-sm"
-                placeholder="••••••••••••"
-                type="password"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <label
-                htmlFor="new-password"
-                className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-              >
-                New Password
-              </label>
-              <input
-                id="new-password"
-                name="newPassword"
-                className="w-full bg-white dark:bg-primary/5 border border-slate-300 dark:border-primary/20 rounded-md px-4 py-2.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all shadow-sm"
-                placeholder="Min. 8 characters"
-                type="password"
-                minLength={8}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <label
-                htmlFor="confirm-password"
-                className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-              >
-                Confirm New Password
-              </label>
-              <input
-                id="confirm-password"
-                name="confirmPassword"
-                className="w-full bg-white dark:bg-primary/5 border border-slate-300 dark:border-primary/20 rounded-md px-4 py-2.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all shadow-sm"
-                placeholder="Re-enter password"
-                type="password"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="mt-8 flex flex-col gap-4">
-            <div className="flex items-center gap-4 p-4 bg-primary/5 border border-primary/10 rounded-md w-full">
-              <CircleAlert className="text-primary w-5 h-5 shrink-0" />
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium leading-relaxed">
-                Security tip: Use a combination of uppercase letters, numbers,
-                and special characters to ensure your vault stays secure.
-              </p>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={passwordPending}
-                className="bg-slate-900 hover:bg-slate-800 dark:bg-primary dark:hover:bg-primary/90 text-white px-8 py-3 rounded-md text-sm font-black uppercase tracking-widest shadow-lg transition-all active:scale-95 disabled:opacity-70 flex items-center gap-2 border border-transparent"
-              >
-                {passwordPending && <Loader2 className="w-4 h-4 animate-spin" />}
-                Update Security
-              </button>
-            </div>
-          </div>
-        </form>
-      </section>
+    <div className="flex flex-wrap items-center gap-4 px-5 pt-1 pb-5">
+      <Avatar name={user.name} image={user.image} size={64} />
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <input
+          ref={file_input}
+          type="file"
+          accept={PHOTO_ACCEPT}
+          onChange={choose_photo}
+          className="hidden"
+          tabIndex={-1}
+          aria-hidden
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            pending={pending}
+            onClick={() => file_input.current?.click()}
+          >
+            {pending ? "Saving photo" : user.image ? "Change photo" : "Add photo"}
+          </Button>
+          {user.image && !pending && (
+            <Button variant="ghost" size="sm" onClick={remove_photo}>
+              Remove
+            </Button>
+          )}
+        </div>
+        {error ? (
+          <p className="text-xs text-danger" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="text-xs text-faint">{PHOTO_HINT}</p>
+        )}
+      </div>
     </div>
+  );
+}
+
+const MIN_PASSWORD_LENGTH = 8;
+
+function Password() {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState<string>();
+  const [saving, startSaving] = useTransition();
+
+  const mismatch = again !== "" && next !== again;
+  // Why the button can't be pressed yet, shown next to it.
+  const waiting_for =
+    current === "" || next === "" || again === ""
+      ? "Fill in all three boxes"
+      : next.length < MIN_PASSWORD_LENGTH
+        ? "The new password is too short"
+        : mismatch
+          ? "The new passwords have to match"
+          : null;
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving || waiting_for) return;
+
+    const form_data = new FormData(event.currentTarget);
+    setError(undefined);
+    startSaving(async () => {
+      const result = await try_action(updatePassword(null, form_data));
+      if (result?.status === "success") {
+        toast.success(result.message);
+        setCurrent("");
+        setNext("");
+        setAgain("");
+      } else {
+        setError(result?.message ?? NO_ANSWER);
+      }
+    });
+  };
+
+  return (
+    <Card>
+      <CardHeader
+        title="Password"
+        note="Changing it signs you out on your other devices"
+      />
+
+      <form
+        onSubmit={submit}
+        className="flex flex-col gap-4 border-t border-border p-5"
+      >
+        <FormError>{error}</FormError>
+
+        <Field
+          label="Current password"
+          htmlFor="current-password"
+          className="sm:max-w-[calc(50%-0.5rem)]"
+        >
+          <Input
+            id="current-password"
+            name="currentPassword"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(event) => setCurrent(event.target.value)}
+          />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="New password"
+            htmlFor="new-password"
+            hint={`At least ${MIN_PASSWORD_LENGTH} characters`}
+          >
+            <Input
+              id="new-password"
+              name="newPassword"
+              type="password"
+              autoComplete="new-password"
+              value={next}
+              onChange={(event) => setNext(event.target.value)}
+            />
+          </Field>
+          <Field
+            label="New password again"
+            htmlFor="confirm-password"
+            // Quiet until the second one is as long as the first.
+            error={
+              mismatch && again.length >= next.length && "These don't match."
+            }
+          >
+            <Input
+              id="confirm-password"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              value={again}
+              onChange={(event) => setAgain(event.target.value)}
+            />
+          </Field>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="submit"
+            variant="outline"
+            pending={saving}
+            disabled={waiting_for !== null}
+          >
+            Change password
+          </Button>
+          {waiting_for && !saving && (
+            <p className="text-faint">{waiting_for}</p>
+          )}
+        </div>
+      </form>
+    </Card>
   );
 }

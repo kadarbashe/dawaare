@@ -2,6 +2,7 @@
 
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { revalidatePath } from "next/cache";
 import { APIError } from "better-auth/api";
 
 type State = {
@@ -9,65 +10,61 @@ type State = {
   message: string;
 };
 
+function read_text(form_data: FormData, name: string) {
+  const value = form_data.get(name);
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export async function updateProfile(
   prevState: State | null,
   formData: FormData,
 ): Promise<State> {
-  const firstName = formData.get("firstName") as string;
-  const lastName = formData.get("lastName") as string;
-  const number = formData.get("number") as string;
-  const image = formData.get("image") as string;
+  const firstName = read_text(formData, "firstName");
+  const lastName = read_text(formData, "lastName");
+  const number = read_text(formData, "number");
 
   if (!firstName) {
-    return { status: "error", message: "First name is required" };
+    return { status: "error", message: "Enter your first name." };
   }
 
-  // Combine using array methods as requested
-  const nameParts = [firstName, lastName].filter(Boolean);
-  const fullName = nameParts.join(" ");
+  const fullName = [firstName, lastName].filter(Boolean).join(" ");
 
   try {
     await auth.api.updateUser({
-      body: {
-        name: fullName,
-        number: number || "",
-        image: image || undefined,
-      },
+      body: { name: fullName, number },
       headers: await headers(),
     });
-    return { status: "success", message: "Profile updated successfully" };
+    revalidatePath("/settings");
+    return { status: "success", message: "Details saved" };
   } catch (error) {
     if (error instanceof APIError) {
       return { status: "error", message: error.message };
     }
     return {
       status: "error",
-      message: "An unexpected error occurred while updating the profile.",
+      message: "Your details couldn't be saved. Try again.",
     };
   }
 }
 
-// update profile picture
-
+/** Saves a new profile photo. Two empty strings take the photo off. */
 export async function updateProfilePicture(
   image: string,
   image_id: string,
 ): Promise<State> {
-  if (!image || !image_id) {
-    return { status: "error", message: "Image is required" };
+  if (Boolean(image) !== Boolean(image_id)) {
+    return { status: "error", message: "The photo couldn't be saved." };
   }
 
   try {
     await auth.api.updateUser({
-      body: {
-        image: image,
-        image_id: image_id,
-      },
+      body: { image, image_id },
       headers: await headers(),
     });
+    revalidatePath("/settings");
     return {
       status: "success",
-      message: "Profile picture updated successfully",
+      message: image ? "Photo saved" : "Photo removed",
     };
   } catch (error) {
     if (error instanceof APIError) {
@@ -75,8 +72,7 @@ export async function updateProfilePicture(
     }
     return {
       status: "error",
-      message:
-        "An unexpected error occurred while updating the profile picture.",
+      message: "The photo couldn't be saved. Try again.",
     };
   }
 }
@@ -90,17 +86,17 @@ export async function updatePassword(
   const confirmPassword = formData.get("confirmPassword") as string;
 
   if (!currentPassword || !newPassword || !confirmPassword) {
-    return { status: "error", message: "All password fields are required" };
+    return { status: "error", message: "Fill in all three password boxes." };
   }
 
   if (newPassword !== confirmPassword) {
-    return { status: "error", message: "New passwords do not match" };
+    return { status: "error", message: "The two new passwords don't match." };
   }
 
   if (newPassword.length < 8) {
     return {
       status: "error",
-      message: "New password must be at least 8 characters",
+      message: "The new password needs at least 8 characters.",
     };
   }
 
@@ -110,18 +106,26 @@ export async function updatePassword(
       body: {
         currentPassword,
         newPassword,
-        revokeOtherSessions: true, // often good practice
+        // Signs out every other device, in case one of them is the reason
+        // for the change.
+        revokeOtherSessions: true,
       },
       headers: await headers(),
     });
-    return { status: "success", message: "Password changed successfully" };
+    return { status: "success", message: "Password changed" };
   } catch (error) {
     if (error instanceof APIError) {
-      return { status: "error", message: error.message };
+      return {
+        status: "error",
+        message:
+          error.body?.code === "INVALID_PASSWORD"
+            ? "The current password is wrong."
+            : error.message,
+      };
     }
     return {
       status: "error",
-      message: "Failed to change password. Is your current password valid?",
+      message: "The password couldn't be changed. Try again.",
     };
   }
 }

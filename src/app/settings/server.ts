@@ -3,6 +3,8 @@
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { requireAdmin, AuthError } from "@/lib/auth-guard";
+import { format_count } from "@/lib/format";
+import { RATE_FLOOR } from "./rate";
 
 export type ActionState = {
   status: "idle" | "success" | "error";
@@ -16,7 +18,7 @@ export async function add_category(
   let name = formData.get("category_name") as string;
 
   if (!name || name.trim() === "") {
-    return { status: "error", message: "Category name is required" };
+    return { status: "error", message: "Enter a name for the category." };
   }
 
   name = name.toLowerCase().trim();
@@ -29,7 +31,7 @@ export async function add_category(
     });
 
     if (existingCategory) {
-      return { status: "error", message: "Category already exists" };
+      return { status: "error", message: `There is already a category called ${name}.` };
     }
 
     await prisma.itemsCategory.create({
@@ -40,7 +42,7 @@ export async function add_category(
     });
 
     revalidatePath("/settings");
-    return { status: "success", message: "Category created successfully!" };
+    return { status: "success", message: "Category added" };
   } catch (error) {
     if (error instanceof AuthError) {
       return { status: "error", message: error.message };
@@ -48,7 +50,7 @@ export async function add_category(
     console.error("Failed to add category:", error);
     return {
       status: "error",
-      message: "Failed to create category. Please try again.",
+      message: "The category couldn't be added. Try again.",
     };
   }
 }
@@ -61,7 +63,7 @@ export async function edit_category(
   const id = formData.get("category_id") as string;
 
   if (!id || !name || name.trim() === "") {
-    return { status: "error", message: "Category ID and name are required" };
+    return { status: "error", message: "Enter a name for the category." };
   }
 
   name = name.toLowerCase().trim();
@@ -74,18 +76,18 @@ export async function edit_category(
     });
 
     if (!existingCategory) {
-      return { status: "error", message: "Category not found" };
+      return { status: "error", message: "This category was already deleted." };
     }
 
     if (existingCategory.name === name) {
-      return { status: "success", message: "Category updated successfully!" };
+      return { status: "success", message: "Category renamed" };
     }
 
     const nameTaken = await prisma.itemsCategory.findUnique({
       where: { name },
     });
     if (nameTaken) {
-      return { status: "error", message: "Category already exists" };
+      return { status: "error", message: `There is already a category called ${name}.` };
     }
 
     // Products store the category by name, so they have to move with it.
@@ -102,7 +104,7 @@ export async function edit_category(
 
     revalidatePath("/settings");
     revalidatePath("/inventory");
-    return { status: "success", message: "Category updated successfully!" };
+    return { status: "success", message: "Category renamed" };
   } catch (error: unknown) {
     if (error instanceof AuthError) {
       return { status: "error", message: error.message };
@@ -110,7 +112,7 @@ export async function edit_category(
     console.error("Failed to update category:", error);
     return {
       status: "error",
-      message: "Failed to update category. Please try again.",
+      message: "The category couldn't be renamed. Try again.",
     };
   }
 }
@@ -128,7 +130,7 @@ export async function deleteCategory(id: string): Promise<ActionState> {
     });
 
     if (!existingCategory) {
-      return { status: "error", message: "Category not found" };
+      return { status: "error", message: "This category was already deleted." };
     }
 
     // Counted from the products themselves; the stored count can drift.
@@ -147,7 +149,7 @@ export async function deleteCategory(id: string): Promise<ActionState> {
     });
 
     revalidatePath("/settings");
-    return { status: "success", message: "Category deleted successfully!" };
+    return { status: "success", message: "Category deleted" };
   } catch (error: unknown) {
     if (error instanceof AuthError) {
       return { status: "error", message: error.message };
@@ -155,7 +157,7 @@ export async function deleteCategory(id: string): Promise<ActionState> {
     console.error("Failed to delete category:", error);
     return {
       status: "error",
-      message: "Failed to delete category. Please try again.",
+      message: "The category couldn't be deleted. Try again.",
     };
   }
 }
@@ -163,10 +165,10 @@ export async function deleteCategory(id: string): Promise<ActionState> {
 export async function addExchangeRate(rate: number): Promise<ActionState> {
   const currency = "SLSH";
 
-  if (!rate || rate <= 8500) {
+  if (!rate || rate <= RATE_FLOOR) {
     return {
       status: "error",
-      message: "Rate is required and must be greater than 8500",
+      message: `The rate has to be more than ${format_count(RATE_FLOOR)}.`,
     };
   }
 
@@ -189,7 +191,7 @@ export async function addExchangeRate(rate: number): Promise<ActionState> {
       revalidatePath("/settings");
       return {
         status: "success",
-        message: "Exchange rate updated successfully!",
+        message: "Rate saved",
       };
     }
 
@@ -203,7 +205,7 @@ export async function addExchangeRate(rate: number): Promise<ActionState> {
     revalidatePath("/settings");
     return {
       status: "success",
-      message: "Exchange rate created successfully!",
+      message: "Rate saved",
     };
   } catch (error: unknown) {
     if (error instanceof AuthError) {
@@ -212,7 +214,7 @@ export async function addExchangeRate(rate: number): Promise<ActionState> {
     console.error("Failed to add exchange rate:", error);
     return {
       status: "error",
-      message: "Failed to create exchange rate. Please try again.",
+      message: "The rate couldn't be saved. Try again.",
     };
   }
 }

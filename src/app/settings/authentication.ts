@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { randomBytes } from "crypto";
 import { requireAdmin, AuthError } from "@/lib/auth-guard";
+import { prisma } from "@/lib/db";
 
 type ActionState = {
   error?: string | null;
@@ -19,11 +20,11 @@ export async function addSellerAction(
 ): Promise<ActionState> {
   let firstName = formData.get("firstName") as string;
   let lastName = formData.get("lastName") as string;
-  const email = formData.get("email") as string;
+  const email = (formData.get("email") as string)?.trim().toLowerCase();
   const phone = formData.get("phone") as string;
 
   if (!email || !firstName || !lastName || !phone) {
-    return { error: "All fields are required" };
+    return { error: "Fill in every field." };
   }
 
   firstName = firstName.trim().toLocaleLowerCase();
@@ -34,6 +35,13 @@ export async function addSellerAction(
 
   try {
     await requireAdmin();
+
+    // With email verification on, better-auth answers a duplicate sign-up with
+    // a fake success, so the admin would be shown a password that never works.
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      return { error: "Somebody already signs in with this email." };
+    }
 
     await auth.api.signUpEmail({
       body: {
@@ -49,6 +57,13 @@ export async function addSellerAction(
       headers: await headers(),
     });
 
+    // The admin created this account and hands over the password in person,
+    // so the seller can sign in without clicking the verification email.
+    await prisma.user.update({
+      where: { email },
+      data: { emailVerified: true },
+    });
+
     revalidatePath("/settings");
     return { success: true, temporaryPassword: password };
   } catch (error) {
@@ -59,6 +74,6 @@ export async function addSellerAction(
       return { error: error.message };
     }
     console.error(error);
-    return { error: "An unexpected error occurred while adding the seller" };
+    return { error: "The seller couldn't be added. Try again." };
   }
 }
