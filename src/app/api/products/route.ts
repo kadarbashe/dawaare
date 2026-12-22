@@ -9,8 +9,7 @@ async function GET(req: NextRequest) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const searchParams = req.nextUrl.searchParams;
-    const query = searchParams.get("query");
+    const query = req.nextUrl.searchParams.get("query")?.trim();
 
     if (!query) {
       return Response.json([]);
@@ -18,10 +17,10 @@ async function GET(req: NextRequest) {
 
     const products = await prisma.product.findMany({
       where: {
-        name: {
-          contains: query,
-          mode: "insensitive",
-        },
+        OR: [
+          { name: { contains: query, mode: "insensitive" } },
+          { sku: { contains: query, mode: "insensitive" } },
+        ],
       },
       select: {
         id: true,
@@ -32,6 +31,7 @@ async function GET(req: NextRequest) {
         stock_qty: true,
         is_low_stock: true,
       },
+      orderBy: { name: "asc" },
       take: 20,
     });
 

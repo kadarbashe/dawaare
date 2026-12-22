@@ -1,148 +1,215 @@
 "use client";
 
-import { useRef, useState, useTransition, Suspense } from "react";
-import { Search, X, Loader2 } from "lucide-react";
-import DialogModal from "../DialogModel";
-import SearchProductsList from "../SearchProductsList";
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Dialog } from "radix-ui";
+import { Loader2, Search } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { format_money } from "@/lib/format";
+import { useSearch } from "@/lib/use-search";
+import { useReturnFocus } from "@/lib/use-return-focus";
+import type { CustomerHit } from "@/app/api/customers/route";
+import { Avatar, ProductThumb } from "./avatar";
+import { StockBadge } from "./status-badge";
 
-export interface Product {
+type ProductHit = {
   id: string;
   name: string;
   image: string;
   price: number;
   sku: string;
   stock_qty: number;
-  is_low_stock: boolean;
-}
+};
 
 interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-function fetchProducts(query: string): Promise<Product[]> {
-  if (!query.trim()) return Promise.resolve([]);
-  return fetch(`/api/products?query=${encodeURIComponent(query)}`)
-    .then((res) => res.json())
-    .catch(() => []);
+/** Finds a product or a customer from anywhere. Opened with Ctrl+K. */
+export default function SearchModal({ isOpen, onClose }: SearchModalProps) {
+  const { remember, give_back } = useReturnFocus();
+
+  return (
+    <Dialog.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          onOpenAutoFocus={remember}
+          onCloseAutoFocus={give_back}
+          className="fixed top-[10vh] left-1/2 z-50 flex max-h-[75vh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-panel duration-150 focus-visible:outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0"
+        >
+          <Dialog.Title className="sr-only">Search</Dialog.Title>
+          {/* Unmounts with the dialog, so every search starts empty. */}
+          <SearchPanel onClose={onClose} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
-export default function SearchModal({ isOpen, onClose }: SearchModalProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+function SearchPanel({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"products" | "customers">(
-    "products",
-  );
+  const [selected, setSelected] = useState(0);
 
-  // We manage the promise in state so use() doesn't suspend on every render
-  const [productsPromise, setProductsPromise] = useState<Promise<Product[]>>(
-    () => Promise.resolve([]),
-  );
-  const [isPending, startTransition] = useTransition();
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const products = useSearch<ProductHit>("/api/products", query);
+  const customers = useSearch<CustomerHit>("/api/customers", query);
 
-  const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setQuery(val);
+  const term = query.trim();
+  const product_hits = products.items.slice(0, 6);
+  const customer_hits = customers.items.slice(0, 5);
+  const links = [
+    ...product_hits.map((product) => `/inventory/${product.id}`),
+    ...customer_hits.map((customer) => `/customers/${customer.id}`),
+  ];
+  const loading = products.loading || customers.loading;
+  const failed = products.failed || customers.failed;
+  const active = Math.min(selected, links.length - 1);
 
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
+  const handle_key = (event: React.KeyboardEvent) => {
+    if (links.length === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSelected((active + 1) % links.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSelected((active - 1 + links.length) % links.length);
+    } else if (event.key === "Enter" && !loading) {
+      event.preventDefault();
+      router.push(links[active]);
+      onClose();
     }
-
-    debounceTimerRef.current = setTimeout(() => {
-      startTransition(() => {
-        setProductsPromise(fetchProducts(val));
-      });
-    }, 300);
   };
 
-  const clearSearch = () => {
-    setQuery("");
-    if (inputRef.current) {
-      inputRef.current.focus();
-    }
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
-    startTransition(() => {
-      setProductsPromise(Promise.resolve([]));
-    });
-  };
+  const row = (index: number) => ({
+    id: `search-hit-${index}`,
+    role: "option",
+    "aria-selected": index === active,
+    tabIndex: -1,
+    href: links[index],
+    onClick: onClose,
+    onMouseMove: () => setSelected(index),
+    className: cn(
+      "flex h-14 items-center gap-3 rounded-lg px-2.5",
+      index === active && "bg-muted",
+    ),
+  });
 
   return (
     <>
-      <DialogModal
-        isOpen={isOpen}
-        onClose={onClose}
-        title="Search Results"
-        description="Search for products or customers"
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
+        {term && loading ? (
+          <Loader2 className="size-4.5 shrink-0 animate-spin text-faint" />
+        ) : (
+          <Search className="size-4.5 shrink-0 text-faint" aria-hidden />
+        )}
+        <input
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setSelected(0);
+          }}
+          onKeyDown={handle_key}
+          placeholder="Product, SKU, customer or phone"
+          aria-label="Search products and customers"
+          role="combobox"
+          aria-expanded={links.length > 0}
+          aria-controls="search-hits"
+          aria-activedescendant={
+            links.length > 0 ? `search-hit-${active}` : undefined
+          }
+          autoComplete="off"
+          spellCheck={false}
+          className="h-full w-full min-w-0 bg-transparent text-base placeholder:text-faint focus-visible:outline-none"
+        />
+      </div>
+
+      <div
+        id="search-hits"
+        role="listbox"
+        aria-label="Results"
+        className={cn(
+          "min-h-0 overflow-y-auto p-1.5 transition-opacity duration-150",
+          loading && links.length > 0 && "opacity-60",
+        )}
       >
-        {/* Search Input Container */}
-        <div className="relative group">
-          <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-            <Search className="w-5 h-5 text-slate-400 group-focus-within:text-primary transition-colors" />
+        {product_hits.length > 0 && (
+          <div role="group" aria-label="Products">
+            <p className="px-2.5 pt-2 pb-1 text-xs text-faint">Products</p>
+            {product_hits.map((product, index) => {
+              const { href, ...props } = row(index);
+              return (
+                <Link key={product.id} href={href} {...props}>
+                  <ProductThumb
+                    name={product.name}
+                    image={product.image}
+                    size={36}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">
+                      {product.name}
+                    </span>
+                    <span className="block truncate font-mono text-xs text-faint">
+                      {product.sku}
+                    </span>
+                  </span>
+                  <StockBadge qty={product.stock_qty} />
+                  <span className="w-18 text-right tabular-nums">
+                    {format_money(product.price)}
+                  </span>
+                </Link>
+              );
+            })}
           </div>
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={handleSearch}
-            placeholder="Search products..."
-            className="block w-full pl-11 pr-12 py-3 bg-background-dark/5 dark:bg-background-dark/50 border border-primary/20 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent text-slate-900 dark:text-slate-100 placeholder-slate-500 transition-all outline-none"
-          />
-          <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-            {isPending ? (
-              <Loader2 className="w-5 h-5 animate-spin text-primary mr-2" />
-            ) : null}
-            <button
-              type="button"
-              className="text-slate-400 hover:text-primary transition-colors focus:outline-none"
-              aria-label="Clear search"
-              onClick={clearSearch}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+        )}
 
-        {/* Navigation Tabs */}
-        <div className="px-4 sm:px-6 border-b border-primary/5 shrink-0 flex overflow-x-auto custom-scrollbar mt-4">
-          <div className="flex gap-6 sm:gap-8 min-w-max">
-            <button
-              onClick={() => setActiveTab("products")}
-              className={`py-4 border-b-2 font-semibold text-sm whitespace-nowrap outline-none transition-colors ${activeTab === "products" ? "border-primary text-primary" : "border-transparent text-slate-500 hover:text-slate-800"}`}
-            >
-              Products
-            </button>
-            <button
-              onClick={() => setActiveTab("customers")}
-              className={`py-4 border-b-2 font-semibold text-sm whitespace-nowrap outline-none transition-colors ${activeTab === "customers" ? "border-primary text-primary" : "border-transparent text-slate-500 hover:text-slate-800"}`}
-            >
-              Customers
-            </button>
+        {customer_hits.length > 0 && (
+          <div role="group" aria-label="Customers">
+            <p className="px-2.5 pt-2 pb-1 text-xs text-faint">Customers</p>
+            {customer_hits.map((customer, i) => {
+              const { href, ...props } = row(product_hits.length + i);
+              return (
+                <Link key={customer.id} href={href} {...props}>
+                  <Avatar name={customer.name} size={36} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">
+                      {customer.name}
+                    </span>
+                    <span className="block truncate text-xs text-faint tabular-nums">
+                      {customer.phone}
+                    </span>
+                  </span>
+                  {customer.balance > 0 && (
+                    <span className="text-right text-danger tabular-nums">
+                      Owes {format_money(customer.balance)}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
           </div>
-        </div>
+        )}
 
-        {/* Scrollable Content Section */}
-        <div className="flex-1 overflow-y-auto p-2 sm:p-4 custom-scrollbar min-h-[300px]">
-          {activeTab === "products" ? (
-            <Suspense
-              fallback={
-                <div className="flex flex-col items-center justify-center p-8 text-slate-500 h-full min-h-[200px]">
-                  <Loader2 className="w-8 h-8 border-primary animate-spin mb-4" />
-                  <p className="text-sm">Searching products...</p>
-                </div>
-              }
-            >
-              <SearchProductsList query={query} promise={productsPromise} />
-            </Suspense>
-          ) : (
-            <div className="flex flex-col items-center justify-center p-8 text-slate-500 h-full min-h-[200px]">
-              <p className="text-sm">Customer search coming soon.</p>
-            </div>
-          )}
-        </div>
-      </DialogModal>
+        {links.length === 0 && (
+          <p className="px-4 py-8 text-center text-muted-foreground">
+            {term === ""
+              ? "Type a product name, SKU, customer name or phone number."
+              : loading
+                ? "Searching…"
+                : failed
+                  ? "Search isn't answering. Check the connection and try again."
+                  : `Nothing matches "${term}".`}
+          </p>
+        )}
+      </div>
     </>
   );
 }
