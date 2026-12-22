@@ -17,7 +17,7 @@ export async function loginAction(
   const password = formData.get("password") as string;
 
   if (!email || !password) {
-    return { error: "Email and password are required" };
+    return { error: "Enter your email and password." };
   }
 
   try {
@@ -26,11 +26,23 @@ export async function loginAction(
     });
   } catch (error) {
     if (error instanceof APIError) {
-      return { error: error.message };
+      return { error: explain(error) };
     }
-    return { error: "An unexpected error occurred" };
+    console.error("Sign-in failed:", error);
+    return { error: "Could not sign in. Check the connection and try again." };
   }
 
   // Redirect on success
   redirect("/dashboard");
+}
+
+function explain(error: APIError) {
+  switch (error.body?.code) {
+    case "INVALID_EMAIL_OR_PASSWORD":
+      return "That email and password don't match. Check both and try again.";
+    case "EMAIL_NOT_VERIFIED":
+      return "This email isn't confirmed yet. Open the link in the email we sent you, then sign in.";
+    default:
+      return error.message;
+  }
 }

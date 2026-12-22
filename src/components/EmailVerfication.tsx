@@ -20,92 +20,47 @@ interface TeamInvitationEmailProps {
 }
 
 const EmailVerfication = (props: TeamInvitationEmailProps) => {
+  const role = props.role === "ADMIN" ? "an admin" : "a seller";
+
   return (
     <Html lang="en" dir="ltr">
       <Head />
       <Preview>
-        You&apos;ve been invited to join our store team - Verify your email to
-        get started
+        Confirm your email to sign in to {props.storeName}
       </Preview>
       <Tailwind>
-        <Body className="bg-gray-100 font-sans py-[40px]">
-          <Container className="bg-white mx-auto px-[40px] py-[40px] rounded-[8px] max-w-[600px]">
+        <Body className="bg-[#f6f7f8] font-sans py-[32px]">
+          <Container className="bg-white mx-auto px-[32px] py-[32px] rounded-[12px] max-w-[520px] border border-solid border-[#e6e7e8]">
             <Section>
-              <Heading className="text-[32px] font-bold text-gray-900 text-center mb-[32px]">
-                Welcome to Our Team
+              <Heading className="text-[20px] font-medium text-[#16191c] mt-0 mb-[16px]">
+                Confirm your email
               </Heading>
 
-              <Text className="text-[16px] text-gray-700 mb-[24px]">
-                Hello {props.userName},
+              <Text className="text-[15px] text-[#4a5157] leading-[24px] mt-0 mb-[24px]">
+                Hello {props.userName}. An admin added you to{" "}
+                {props.storeName} as {role}. Confirm that this email is yours
+                and you can sign in.
               </Text>
 
-              <Text className="text-[16px] text-gray-700 mb-[24px] leading-[24px]">
-                You&apos;ve been invited to join our store team as a{" "}
-                <span className="font-bold">{props.role}</span>! We&apos;re
-                excited to have you on board and look forward to working
-                together.
+              <Button
+                href={props.verificationUrl}
+                className="bg-[#c2410c] text-white px-[20px] py-[12px] rounded-[8px] text-[15px] font-medium no-underline box-border"
+              >
+                Confirm email
+              </Button>
+
+              <Text className="text-[13px] text-[#666d73] leading-[20px] mt-[24px] mb-[4px]">
+                The link works for one hour. If the button does nothing, paste
+                this into your browser:
               </Text>
-
-              <Text className="text-[16px] text-gray-700 mb-[32px] leading-[24px]">
-                To complete your registration and verify your email address,
-                please click the button below:
-              </Text>
-
-              <Section className="text-center mb-[32px]">
-                <Button
-                  href={props.verificationUrl}
-                  className="bg-blue-600 text-white px-[32px] py-[16px] rounded-[8px] text-[16px] font-semibold no-underline box-border"
-                >
-                  Verify Email & Join Team
-                </Button>
-              </Section>
-
-              <Text className="text-[14px] text-gray-600 mb-[24px] leading-[20px]">
-                If the button doesn&apos;t work, you can copy and paste this
-                link into your browser:
-              </Text>
-
-              <Text className="text-[14px] text-blue-600 mb-[32px] break-all">
+              <Text className="text-[13px] text-[#b83c0a] leading-[20px] mt-0 mb-0 break-all">
                 {props.verificationUrl}
-              </Text>
-
-              <Text className="text-[16px] text-gray-700 mb-[24px] leading-[24px]">
-                <strong>What&apos;s next?</strong>
-              </Text>
-
-              <Text className="text-[14px] text-gray-700 mb-[8px]">
-                • Access to our store management dashboard
-              </Text>
-              <Text className="text-[14px] text-gray-700 mb-[8px]">
-                • Team collaboration tools and resources
-              </Text>
-              <Text className="text-[14px] text-gray-700 mb-[24px]">
-                • Training materials and support documentation
-              </Text>
-
-              <Text className="text-[14px] text-gray-600 mb-[32px] leading-[20px]">
-                This invitation link will expire in 48 hours for security
-                reasons. If you have any questions or need assistance, feel free
-                to reach out to our team.
-              </Text>
-
-              <Text className="text-[16px] text-gray-700 mb-[8px]">
-                Best regards,
-              </Text>
-              <Text className="text-[16px] text-gray-700 font-semibold">
-                {props.storeName} Team
               </Text>
             </Section>
 
-            <Section className="border-t border-solid border-gray-200 pt-[32px] mt-[40px]">
-              <Text className="text-[12px] text-gray-500 text-center m-0 mb-[8px]">
-                {props.storeName}
-              </Text>
-              <Text className="text-[12px] text-gray-500 text-center m-0 mb-[8px]">
-                Berbera, Somaliland, suuqa bacadlayasha
-              </Text>
-              <Text className="text-[12px] text-gray-500 text-center m-0 mb-[16px]">
-                © 2026 {props.storeName}. All rights reserved.
+            <Section className="border-0 border-t border-solid border-[#e6e7e8] mt-[24px] pt-[16px]">
+              <Text className="text-[12px] text-[#666d73] leading-[18px] m-0">
+                {props.storeName}, suuqa bacadlayasha, Berbera, Somaliland
               </Text>
             </Section>
           </Container>
@@ -116,10 +71,10 @@ const EmailVerfication = (props: TeamInvitationEmailProps) => {
 };
 
 EmailVerfication.PreviewProps = {
-  userName: "John Doe",
-  verificationUrl: "https://yourstore.com/verify?token=abc123xyz789",
-  storeName: "Your Store",
-  role: "Admin",
+  userName: "Ayaan Warsame",
+  verificationUrl: "https://example.com/verify?token=abc123",
+  storeName: "Dawaare",
+  role: "SELLER",
 };
 
 export default EmailVerfication;
